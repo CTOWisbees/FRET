@@ -210,3 +210,71 @@ class RoleJobDescriptionTests(TestCase):
         data = self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': []}}})
         self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
         self.assertEqual(data['role_details']['Marketing Lead']['intro'], 'Leads marketing.')
+
+
+class PhoneAndBirthDateRuleTests(TestCase):
+    def test_indian_mobile_numbers_are_normalised_to_10_digits(self):
+        from hrms.utils import normalize_indian_phone as n
+        for raw in ['9876543210', '+91 98765 43210', '919876543210', '09876543210', '98765-43210']:
+            self.assertEqual(n(raw), '9876543210', raw)
+        for raw in ['', '12345', '5876543210', '98765432101', '+1 415 555 0100', 'abcdefghij']:
+            self.assertIsNone(n(raw), raw)
+
+    def test_date_of_birth_must_be_real_past_and_at_least_18(self):
+        from hrms.utils import parse_date_of_birth as p
+        today = datetime.date(2026, 12, 5)
+        self.assertEqual(p('2003-03-12', today), (datetime.date(2003, 3, 12), None))
+        self.assertEqual(p('2008-12-05', today)[0], datetime.date(2008, 12, 5))  # turns 18 today
+        for raw in ['2008-12-06', '2023-01-01', '2027-01-01', '2003-02-30', 'hello', '1900-01-01']:
+            dob, err = p(raw, today)
+            self.assertIsNone(dob, raw)
+            self.assertTrue(err, raw)
+
+
+class ProfilePhoneAndBirthDateTests(TestCase):
+    def setUp(self):
+        Employee.objects.create(name='Spacer')  # makes account id differ from employee id
+        self.emp = Employee.objects.create(name='Me', email='me@example.com', phone='9000000000')
+        self.account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+
+    def update(self, body):
+        import json
+        token = f'emp:{self.account.id}'
+        return self.client.post('/profile/update', json.dumps(body), content_type='application/json',
+                                HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer {token}')
+
+    def test_employee_saves_phone_and_date_of_birth(self):
+        res = self.update({'phone': '+91 98765 43210', 'date_of_birth': '2003-03-12'})
+        self.assertEqual(res.status_code, 200)
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.phone, '9876543210')
+        self.assertEqual(self.emp.date_of_birth, datetime.date(2003, 3, 12))
+        self.assertEqual(res.json()['date_of_birth'], '2003-03-12')
+
+    def test_invalid_input_saves_nothing(self):
+        for body in [{'phone': '12345', 'date_of_birth': '2003-03-12'},
+                     {'phone': '9876543210', 'date_of_birth': '2020-01-01'}]:
+            res = self.update(body)
+            self.assertEqual(res.status_code, 400, body)
+            self.assertFalse(res.json()['success'])
+            self.emp.refresh_from_db()
+            self.assertEqual(self.emp.phone, '9000000000')
+            self.assertIsNone(self.emp.date_of_birth)
+
+    def test_blood_group_update_alone_still_works(self):
+        res = self.update({'blood_group': 'O+'})
+        self.assertEqual(res.status_code, 200)
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.blood_group, 'O+')
+        self.assertEqual(self.emp.phone, '9000000000')
+
+    def test_hr_edit_sets_and_validates_date_of_birth(self):
+        import json
+        url = f'/employees/{self.emp.id}/edit'
+        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json',
+                               HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 400)
+        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json',
+                         HTTP_ACCEPT='application/json')
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.date_of_birth, datetime.date(2001, 7, 9))

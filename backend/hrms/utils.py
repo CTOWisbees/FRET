@@ -751,3 +751,39 @@ def effective_check_out(record, now=None):
     if not record or is_shift_active(record, now):
         return None
     return record.check_out
+
+
+# ── Employee profile: phone and date of birth rules ──────────────────────────
+MIN_EMPLOYEE_AGE = 18
+
+
+def normalize_indian_phone(raw):
+    """Indian mobile number → its 10 digits, or None if invalid.
+    Accepts spaces/dashes and a +91, 91 or 0 prefix; the number must start with 6–9."""
+    digits = re.sub(r'[\s\-()]', '', str(raw or ''))
+    if digits.startswith('+91'):
+        digits = digits[3:]
+    elif len(digits) == 12 and digits.startswith('91'):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith('0'):
+        digits = digits[1:]
+    if re.fullmatch(r'[6-9]\d{9}', digits):
+        return digits
+    return None
+
+
+def parse_date_of_birth(raw, today=None):
+    """'YYYY-MM-DD' → (date, None) or (None, error message). Must be a real date and age ≥ 18."""
+    try:
+        dob = datetime.strptime(str(raw).strip(), '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return None, 'Enter a valid date of birth.'
+    today = today or timezone.localtime().date()
+    if dob >= today:
+        return None, 'Date of birth must be in the past.'
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if age < MIN_EMPLOYEE_AGE:
+        return None, f'Employees must be at least {MIN_EMPLOYEE_AGE} years old. Please check the year.'
+    if age > 100:
+        return None, 'Please check the year of birth.'
+    return dob, None

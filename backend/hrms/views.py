@@ -37,6 +37,7 @@ from hrms.utils import (
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
     get_master_roles, get_master_departments, get_master_durations,
     get_role_details, save_role_details,
+    normalize_indian_phone, parse_date_of_birth,
     end_of_day, is_shift_active, effective_check_out
 )
 from pdf_generator import (
@@ -946,6 +947,7 @@ def employee_dashboard_view(request):
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'gender': employee.gender or 'female',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -1097,6 +1099,7 @@ def api_employee_me(request):
         'emp_type': employee.emp_type or 'Normal',
         'status': employee.status or 'Active',
         'blood_group': employee.blood_group or '',
+        'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
         'is_manager': bool(employee.is_manager),
         'managed_department': employee.managed_department or '',
         'is_superadmin': bool(employee.is_superadmin),
@@ -1588,6 +1591,15 @@ def edit_employee_view(request, emp_id):
             emp.emp_type = str(data.get('emp_type')).strip()
         if data.get('blood_group') is not None:
             emp.blood_group = str(data.get('blood_group')).strip()
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                emp.date_of_birth = dob
+            else:
+                emp.date_of_birth = None
         if data.get('status') is not None:
             emp.status = data.get('status')
         if 'is_manager' in data:
@@ -1828,6 +1840,7 @@ def employee_profile_view(request):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -2827,6 +2840,7 @@ def api_employees_list(request):
         'status': e.status or 'Active',
         'salary': float(e.salary or 0),
         'blood_group': e.blood_group or '',
+        'date_of_birth': e.date_of_birth.isoformat() if e.date_of_birth else '',
         'offer_sent': bool(e.offer_sent),
         'offer_role': drafts.get(e.id).role_key if drafts.get(e.id) else None,
         'offer_role_title': drafts.get(e.id).role_title if drafts.get(e.id) else None,
@@ -2867,6 +2881,7 @@ def api_employee(request, emp_id):
         'reporting_manager_name': emp.reporting_manager.name if emp.reporting_manager else '',
         'salary': float(emp.salary or 0),
         'blood_group': emp.blood_group or '',
+        'date_of_birth': emp.date_of_birth.isoformat() if emp.date_of_birth else '',
         'remarks': emp.remarks or '',
         'rating': int(getattr(emp, 'rating', 0) or 0),
         'joining_date': emp.joining_date.isoformat() if emp.joining_date else None,
@@ -3997,7 +4012,25 @@ def update_profile_view(request):
             data = {}
         blood_group = data.get('blood_group', '').strip()
     else:
+        data = request.POST
         blood_group = request.POST.get('blood_group', '').strip()
+
+    # Phone and date of birth (employee self-service). Invalid input saves nothing.
+    if isinstance(target_user, Employee):
+        if 'phone' in data:
+            phone = normalize_indian_phone(data.get('phone'))
+            if not phone:
+                return JsonResponse({'success': False, 'message': 'Enter a valid 10-digit Indian mobile number.'}, status=400)
+            target_user.phone = phone
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                target_user.date_of_birth = dob
+            else:
+                target_user.date_of_birth = None
 
     if isinstance(target_user, Employee) and blood_group:
         allowed_groups = {'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'}
@@ -4010,6 +4043,8 @@ def update_profile_view(request):
             'success': True,
             'message': 'Profile updated successfully!',
             'blood_group': getattr(target_user, 'blood_group', None),
+            'phone': getattr(target_user, 'phone', None),
+            'date_of_birth': target_user.date_of_birth.isoformat() if getattr(target_user, 'date_of_birth', None) else '',
             'has_photo': bool(getattr(target_user, 'profile_pic_data', None)),
             'avatar_url': get_employee_avatar_base64(target_user) or f"/employee/{target_user.id}/avatar"
         })
@@ -4033,6 +4068,7 @@ def view_id_card(request, emp_id):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'has_photo': bool(employee.profile_pic_data),
                 'avatar_url': get_employee_avatar_base64(employee) or f"/employee/{employee.id}/avatar",
