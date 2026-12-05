@@ -35,7 +35,8 @@ from hrms.utils import (
     _get_offer_draft_data, _upsert_offer_draft, _compile_research_context,
     _purge_expired_research_reports, _research_report_or_403,
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
-    get_master_roles, get_master_departments, get_master_durations
+    get_master_roles, get_master_departments, get_master_durations,
+    end_of_day, is_shift_active, effective_check_out
 )
 from pdf_generator import (
     generate_experience_letter_pdf, generate_offer_letter_pdf, generate_nda_pdf, generate_leave_approval_pdf, ROLE_KEYS, ROLE_DATA
@@ -838,13 +839,14 @@ def employee_dashboard_view(request):
 
     worked_duration_str = None
     today_status_label = 'Not Checked In'
+    today_check_out = effective_check_out(today_attendance)  # None while the shift is active
     if today_attendance and today_attendance.check_in:
-        end_t = today_attendance.check_out or timezone.now()
+        end_t = today_check_out or timezone.now()
         diff_secs = safe_time_diff_seconds(end_t, today_attendance.check_in)
         hours = diff_secs // 3600
         mins = (diff_secs % 3600) // 60
         worked_duration_str = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
-        if not today_attendance.check_out:
+        if not today_check_out:
             today_status_label = 'Present (Active)'
         else:
             today_status_label = 'Shift Completed'
@@ -956,15 +958,16 @@ def employee_dashboard_view(request):
             'today_attendance': {
                 'has_record': bool(today_attendance),
                 'check_in': format_local_time(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out': format_local_time(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out': format_local_time(today_check_out) if today_check_out else None,
                 'check_in_iso': safe_isoformat(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_iso': safe_isoformat(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_iso': safe_isoformat(today_check_out) if today_check_out else None,
                 'check_in_timestamp': safe_timestamp_ms(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_timestamp': safe_timestamp_ms(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_timestamp': safe_timestamp_ms(today_check_out) if today_check_out else None,
                 'worked_duration': worked_duration_str,
                 'status_label': today_status_label,
                 'is_checked_in': bool(today_attendance and today_attendance.check_in),
-                'is_checked_out': bool(today_attendance and today_attendance.check_out),
+                'is_checked_out': bool(today_check_out),
+                'auto_checked_out': bool(today_check_out and today_attendance.auto_checked_out),
             },
             'stats': {
                 'attendance_percent': attendance_percent,
@@ -3401,21 +3404,26 @@ def checkin(request):
     wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
-    if record and record.check_in and record.check_out:
+    if record and record.check_in and not is_shift_active(record):
         msg = 'You have already checked out today. Your shift is complete.'
         if wants_json:
             return JsonResponse({'success': False, 'message': msg, 'status': 'Shift Completed'}, status=400)
         messages.error(request, msg)
         return redirect('employee_dashboard')
+    # Assume the shift ends at 11:59 PM; a real Check Out click replaces this.
     if not record:
         record = Attendance.objects.create(
             employee_id=employee_id,
             date=today,
             check_in=timezone.now(),
+            check_out=end_of_day(today),
+            auto_checked_out=True,
             status='Present'
         )
     elif not record.check_in:
         record.check_in = timezone.now()
+        record.check_out = end_of_day(today)
+        record.auto_checked_out = True
         record.status = 'Present'
         record.save()
 
@@ -3447,7 +3455,7 @@ def checkout(request):
     error = None
     if not record or not record.check_in:
         error = 'You have not checked in today, so there is nothing to check out.'
-    elif record.check_out:
+    elif not is_shift_active(record):
         error = f'You already checked out today at {format_local_time(record.check_out)}.'
     if error:
         if wants_json:
@@ -3456,6 +3464,7 @@ def checkout(request):
         return redirect('employee_dashboard')
 
     record.check_out = timezone.now()
+    record.auto_checked_out = False
     record.save()
 
     diff_secs = safe_time_diff_seconds(record.check_out, record.check_in or record.check_out)
@@ -3518,8 +3527,9 @@ def attendance_view(request):
         records_list = []
         for r in records:
             dur_str = '--'
-            if r.check_in and r.check_out:
-                diff_s = safe_time_diff_seconds(r.check_out, r.check_in)
+            r_out = effective_check_out(r)  # None while the shift is active
+            if r.check_in and r_out:
+                diff_s = safe_time_diff_seconds(r_out, r.check_in)
                 h = diff_s // 3600
                 m = (diff_s % 3600) // 60
                 dur_str = f"{h}h {m}m" if h > 0 else f"{m}m"
@@ -3530,7 +3540,8 @@ def attendance_view(request):
                 'id': r.id,
                 'date': r.date.strftime('%d %b %Y') if r.date else '',
                 'check_in': format_local_time(r.check_in) or '--:--',
-                'check_out': format_local_time(r.check_out) or '--:--',
+                'check_out': format_local_time(r_out) or '--:--',
+                'auto_checked_out': bool(r_out and r.auto_checked_out),
                 'worked_duration': dur_str,
                 'status': r.status
             })
@@ -3611,7 +3622,8 @@ def attendance_management(request):
                 'department': emp.department if emp else '',
                 'designation': emp.designation if emp else '',
                 'check_in': format_local_time(r.check_in) or '--',
-                'check_out': format_local_time(r.check_out) or '--',
+                'check_out': format_local_time(effective_check_out(r)) or '--',
+                'auto_checked_out': bool(effective_check_out(r) and r.auto_checked_out),
                 'status': r.status or 'Present',
             })
         return JsonResponse({
@@ -3659,8 +3671,11 @@ def export_attendance(request):
             "Type": emp.emp_type if emp else "Normal",
             "Department": emp.department if emp else "",
             "Designation": emp.designation if emp else "",
-            "Check In": record.check_in.strftime('%I:%M %p') if record.check_in else "--",
-            "Check Out": record.check_out.strftime('%I:%M %p') if record.check_out else "--",
+            "Check In": format_local_time(record.check_in) or "--",
+            "Check Out": (
+                (format_local_time(effective_check_out(record)) + (" (Auto)" if record.auto_checked_out else ""))
+                if effective_check_out(record) else "--"
+            ),
             "Status": record.status or "Present"
         })
 

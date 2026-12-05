@@ -5,6 +5,7 @@ import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
 import { Filter, Download, Database, CheckCircle2, Clock, Search, RefreshCw } from 'lucide-react';
 import { api, getApiUrl } from '@/lib/api';
+import AutoCheckoutTag from '@/components/AutoCheckoutTag';
 
 export default function AttendanceManagementPage() {
   const [records, setRecords] = useState<any[]>([]);
@@ -269,7 +270,7 @@ export default function AttendanceManagementPage() {
                         </td>
                         <td className="py-4 px-4 text-xs text-[var(--text3)]">{rec.department || '—'}</td>
                         <td className="py-4 px-4 font-mono text-xs font-medium text-[var(--text2)]">{rec.check_in}</td>
-                        <td className="py-4 px-4 font-mono text-xs font-medium text-[var(--text2)]">{rec.check_out}</td>
+                        <td className="py-4 px-4 font-mono text-xs font-medium text-[var(--text2)]">{rec.check_out}{rec.auto_checked_out && <AutoCheckoutTag />}</td>
                         <td className="py-4 px-4">
                           <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                             rec.status === 'Present'

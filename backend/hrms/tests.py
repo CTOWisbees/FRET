@@ -1,3 +1,5 @@
+import datetime
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -58,6 +60,52 @@ class CheckinCheckoutTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertFalse(res.json()['success'])
 
+    def dashboard_today(self):
+        token = f'emp:{self.account.id}'
+        res = self.client.get(
+            '/api/employee-dashboard',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        self.assertEqual(res.status_code, 200)
+        return res.json()['today_attendance']
+
+    def test_checkin_assumes_end_of_day_checkout_but_shows_active(self):
+        self.post('checkin')
+        rec = Attendance.objects.get(employee=self.emp)
+        eod = timezone.localtime(rec.check_out)
+        self.assertTrue(rec.auto_checked_out)
+        self.assertEqual((eod.date(), eod.hour, eod.minute), (self.today(), 23, 59))
+        today = self.dashboard_today()
+        self.assertTrue(today['is_checked_in'])
+        self.assertFalse(today['is_checked_out'])
+        self.assertIsNone(today['check_out'])
+
+    def test_manual_checkout_replaces_assumed_time(self):
+        self.post('checkin')
+        res = self.post('checkout')
+        self.assertEqual(res.status_code, 200)
+        rec = Attendance.objects.get(employee=self.emp)
+        self.assertFalse(rec.auto_checked_out)
+        self.assertLess(rec.check_out, timezone.now() + datetime.timedelta(seconds=5))
+        self.assertTrue(self.dashboard_today()['is_checked_out'])
+
+    def test_yesterdays_unclosed_shift_shows_auto_checkout_at_1159(self):
+        from hrms.utils import end_of_day
+        yesterday = self.today() - datetime.timedelta(days=1)
+        Attendance.objects.create(
+            employee=self.emp, date=yesterday,
+            check_in=end_of_day(yesterday) - datetime.timedelta(hours=10),
+            check_out=end_of_day(yesterday), auto_checked_out=True,
+        )
+        token = f'emp:{self.account.id}'
+        res = self.client.get('/attendance', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer {token}')
+        row = res.json()['records'][0]
+        self.assertEqual(row['check_out'], '11:59 PM')
+        self.assertTrue(row['auto_checked_out'])
+        self.assertNotEqual(row['worked_duration'], 'In Progress')
+
     def test_repeat_checkin_while_active_keeps_original_time(self):
         self.post('checkin')
         first = Attendance.objects.get(employee=self.emp).check_in
@@ -65,3 +113,28 @@ class CheckinCheckoutTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(Attendance.objects.get(employee=self.emp).check_in, first)
         self.assertEqual(Attendance.objects.filter(employee=self.emp).count(), 1)
+
+
+class AssumeEndOfDayMigrationTests(TestCase):
+    def test_open_shifts_get_2359_of_their_own_date(self):
+        import importlib
+        from django.apps import apps
+        mig = importlib.import_module('hrms.migrations.0009_attendance_auto_checked_out')
+        emp = Employee.objects.create(name='Old Open Shift')
+        day = datetime.date(2026, 11, 20)
+        open_rec = Attendance.objects.create(
+            employee=emp, date=day,
+            check_in=timezone.make_aware(datetime.datetime(2026, 11, 20, 10, 0)),
+        )
+        closed_at = timezone.make_aware(datetime.datetime(2026, 11, 21, 18, 0))
+        closed = Attendance.objects.create(
+            employee=emp, date=datetime.date(2026, 11, 21),
+            check_in=timezone.make_aware(datetime.datetime(2026, 11, 21, 10, 0)), check_out=closed_at,
+        )
+        mig.assume_end_of_day_for_open_shifts(apps, None)
+        open_rec.refresh_from_db(); closed.refresh_from_db()
+        out = timezone.localtime(open_rec.check_out)
+        self.assertEqual((out.date(), out.hour, out.minute), (day, 23, 59))
+        self.assertTrue(open_rec.auto_checked_out)
+        self.assertEqual(closed.check_out, closed_at)
+        self.assertFalse(closed.auto_checked_out)

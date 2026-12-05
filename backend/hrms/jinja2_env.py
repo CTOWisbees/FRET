@@ -5,7 +5,9 @@ from django.contrib import messages
 from django.templatetags.static import static
 from django.utils.safestring import mark_safe
 from django.utils.html import escape
+from django.utils import timezone
 from pdf_generator import ROLE_KEYS
+from hrms.utils import effective_check_out
 
 @pass_context
 def jinja_url_for(context, endpoint, **kwargs):
@@ -51,10 +53,18 @@ def nl2p(text):
         rendered.append(f'<p class="dossier-paragraph">{safe}</p>')
     return mark_safe('\n'.join(rendered))
 
+def local_hm(dt):
+    """'09:30 AM' in local time (Asia/Kolkata); stored datetimes are UTC."""
+    if not dt:
+        return '--:--'
+    return timezone.localtime(dt).strftime('%I:%M %p')
+
 def environment(**options):
     env = Environment(**options)
     env.globals['url_for'] = jinja_url_for
     env.globals['get_flashed_messages'] = jinja_get_flashed_messages
     env.globals['ALL_ROLE_KEYS'] = ROLE_KEYS
     env.filters['nl2p'] = nl2p
+    env.filters['local_hm'] = local_hm
+    env.globals['effective_check_out'] = effective_check_out
     return env

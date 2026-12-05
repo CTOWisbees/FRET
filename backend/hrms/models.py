@@ -113,6 +113,9 @@ class Attendance(models.Model):
     check_in = models.DateTimeField(null=True, blank=True)
     check_out = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, default='Present')
+    # True while check_out is the assumed 11:59 PM set at check-in (not a real Check Out click).
+    # Read check_out through hrms.utils.effective_check_out so an active shift isn't shown as finished.
+    auto_checked_out = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'attendance'
