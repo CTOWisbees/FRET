@@ -26,6 +26,12 @@ export default function ProfilePage() {
   const [employee, setEmployee] = useState<any>(null);
   const [selectedBloodGroup, setSelectedBloodGroup] = useState<string>('');
   const [savingBloodGroup, setSavingBloodGroup] = useState(false);
+  // Personal info self-service: phone + date of birth
+  const [editingPersonal, setEditingPersonal] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [dobInput, setDobInput] = useState('');
+  const [savingPersonal, setSavingPersonal] = useState(false);
+  const [personalError, setPersonalError] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [showIdCardModal, setShowIdCardModal] = useState(false);
   const [downloadingImage, setDownloadingImage] = useState(false);
@@ -149,6 +155,45 @@ export default function ProfilePage() {
   const showAlert = (text: string, type: 'success' | 'error' = 'success') => {
     setAlertMsg({ type, text });
     setTimeout(() => setAlertMsg(null), 4000);
+  };
+
+  // Employee: edit phone and date of birth (server enforces Indian mobile + age 18+)
+  const formatDob = (iso?: string) => {
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+  const latestAllowedDob = (() => {
+    const t = new Date();
+    const y = t.getFullYear() - 18;
+    return `${y}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  })();
+
+  const startEditPersonal = () => {
+    setPhoneInput(employee?.phone || '');
+    setDobInput(employee?.date_of_birth || '');
+    setPersonalError('');
+    setEditingPersonal(true);
+  };
+
+  const handleSavePersonal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPersonal(true);
+    setPersonalError('');
+    try {
+      const res = await api.post('/profile/update', { phone: phoneInput, date_of_birth: dobInput });
+      if (res.data?.success) {
+        const updated = { ...employee, phone: res.data.phone, date_of_birth: res.data.date_of_birth };
+        setEmployee(updated);
+        localStorage.setItem('fret_user', JSON.stringify(updated));
+        setEditingPersonal(false);
+        showAlert('Personal details updated.');
+      }
+    } catch (err: any) {
+      setPersonalError(err.response?.data?.message || 'Could not save your details. Please try again.');
+    } finally {
+      setSavingPersonal(false);
+    }
   };
 
   // Employee: Save Blood Group
@@ -541,11 +586,23 @@ export default function ProfilePage() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 {/* Personal Information (8 cols) */}
                 <div className="lg:col-span-8 bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm space-y-4">
-                  <div className="flex items-center space-x-2 font-bold text-sm text-[var(--text)] border-b border-[var(--border)] pb-3">
-                    <User className="w-4 h-4 text-[#4F46E5]" />
-                    <span>Personal Information</span>
+                  <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+                    <div className="flex items-center space-x-2 font-bold text-sm text-[var(--text)]">
+                      <User className="w-4 h-4 text-[#4F46E5]" />
+                      <span>Personal Information</span>
+                    </div>
+                    {!editingPersonal && (
+                      <button
+                        type="button"
+                        onClick={startEditPersonal}
+                        className="text-xs font-bold text-[#4F46E5] hover:underline px-2 py-1 rounded-lg"
+                      >
+                        Edit
+                      </button>
+                    )}
                   </div>
 
+                  <form onSubmit={handleSavePersonal} noValidate>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1">
                     <div>
                       <div className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Email</div>
@@ -555,10 +612,56 @@ export default function ProfilePage() {
                     </div>
 
                     <div>
-                      <div className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Phone</div>
-                      <div className="text-sm font-bold text-[var(--text)] mt-1">
-                        {employee?.phone ? (employee.phone.startsWith('+') ? employee.phone : `+91 ${employee.phone}`) : 'Not Available'}
-                      </div>
+                      {editingPersonal ? (
+                        <>
+                          <label htmlFor="profile-phone" className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Phone</label>
+                          <div className="mt-1 flex items-center rounded-xl border border-[var(--border)] bg-[var(--bg)] focus-within:border-[#4F46E5]">
+                            <span className="pl-3 text-sm font-bold text-[var(--text3)]" aria-hidden="true">+91</span>
+                            <input
+                              id="profile-phone"
+                              type="tel"
+                              inputMode="numeric"
+                              autoComplete="tel-national"
+                              value={phoneInput}
+                              onChange={(e) => setPhoneInput(e.target.value.replace(/^\s*(\+?91[\s-]*|0)(?=\d{10}\b|\d{5}[\s-]?\d{5}\b)/, ''))}
+                              placeholder="10-digit mobile number"
+                              aria-describedby="profile-phone-hint"
+                              className="flex-1 min-w-0 bg-transparent px-2 py-2 text-sm font-bold text-[var(--text)] outline-none"
+                            />
+                          </div>
+                          <p id="profile-phone-hint" className="mt-1 text-[0.7rem] text-[var(--text3)]">Indian mobile number</p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Phone</div>
+                          <div className="text-sm font-bold text-[var(--text)] mt-1">
+                            {employee?.phone ? (employee.phone.startsWith('+') ? employee.phone : `+91 ${employee.phone}`) : 'Not Available'}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div>
+                      {editingPersonal ? (
+                        <>
+                          <label htmlFor="profile-dob" className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Date of Birth</label>
+                          <input
+                            id="profile-dob"
+                            type="date"
+                            max={latestAllowedDob}
+                            value={dobInput}
+                            onChange={(e) => setDobInput(e.target.value)}
+                            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm font-bold text-[var(--text)] outline-none focus:border-[#4F46E5]"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-xs text-[var(--text3)] font-semibold uppercase tracking-wider">Date of Birth</div>
+                          <div className={`text-sm font-bold mt-1 ${employee?.date_of_birth ? 'text-[var(--text)]' : 'text-[var(--text3)]'}`}>
+                            {employee?.date_of_birth ? formatDob(employee.date_of_birth) : 'Not added'}
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     <div>
@@ -577,6 +680,24 @@ export default function ProfilePage() {
                       </div>
                     </div>
                   </div>
+                  {editingPersonal && (
+                    <div className="pt-4 space-y-3">
+                      {personalError && (
+                        <p role="alert" className="text-xs font-semibold text-red-600 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+                          {personalError}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <button type="button" onClick={() => setEditingPersonal(false)} disabled={savingPersonal} className="px-4 py-2 rounded-xl border border-[var(--border)] text-xs font-bold text-[var(--text2)] hover:bg-[var(--hover)] transition disabled:opacity-50">
+                          Cancel
+                        </button>
+                        <button type="submit" disabled={savingPersonal} className="px-5 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold rounded-xl shadow-sm transition disabled:opacity-50 active:scale-95">
+                          {savingPersonal ? 'Saving…' : 'Save'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  </form>
                 </div>
 
                 {/* Blood Group Self-Service Card (4 cols) */}

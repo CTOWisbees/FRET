@@ -35,7 +35,10 @@ from hrms.utils import (
     _get_offer_draft_data, _upsert_offer_draft, _compile_research_context,
     _purge_expired_research_reports, _research_report_or_403,
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
-    get_master_roles, get_master_departments, get_master_durations
+    get_master_roles, get_master_departments, get_master_durations,
+    get_role_details, save_role_details,
+    normalize_indian_phone, parse_date_of_birth,
+    end_of_day, is_shift_active, effective_check_out
 )
 from pdf_generator import (
     generate_experience_letter_pdf, generate_offer_letter_pdf, generate_nda_pdf, generate_leave_approval_pdf, ROLE_KEYS, ROLE_DATA
@@ -724,19 +727,22 @@ def reset_password_view(request):
 
 
 def resolve_employee_id(request):
-    emp_id = request.headers.get('X-Employee-Id')
-    if emp_id:
-        try:
-            return int(emp_id)
-        except Exception:
-            pass
-
+    # The logged-in employee (resolved by AuthMiddleware from the session or token)
+    # wins over the raw X-Employee-Id header. The frontend puts the *account* id in
+    # that header, which differs from the employee id once any employee lacks an account.
     user = getattr(request, 'current_user', None)
     if user and getattr(user, 'is_authenticated', False):
         if isinstance(user, EmployeeAccount):
             return user.employee_id
         if isinstance(user, Employee):
             return user.id
+
+    emp_id = request.headers.get('X-Employee-Id')
+    if emp_id:
+        try:
+            return int(emp_id)
+        except Exception:
+            pass
 
     auth_header = request.headers.get('Authorization') or request.headers.get('X-User-Auth')
     if auth_header:
@@ -835,13 +841,14 @@ def employee_dashboard_view(request):
 
     worked_duration_str = None
     today_status_label = 'Not Checked In'
+    today_check_out = effective_check_out(today_attendance)  # None while the shift is active
     if today_attendance and today_attendance.check_in:
-        end_t = today_attendance.check_out or timezone.now()
+        end_t = today_check_out or timezone.now()
         diff_secs = safe_time_diff_seconds(end_t, today_attendance.check_in)
         hours = diff_secs // 3600
         mins = (diff_secs % 3600) // 60
         worked_duration_str = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
-        if not today_attendance.check_out:
+        if not today_check_out:
             today_status_label = 'Present (Active)'
         else:
             today_status_label = 'Shift Completed'
@@ -940,6 +947,7 @@ def employee_dashboard_view(request):
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'gender': employee.gender or 'female',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -953,15 +961,16 @@ def employee_dashboard_view(request):
             'today_attendance': {
                 'has_record': bool(today_attendance),
                 'check_in': format_local_time(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out': format_local_time(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out': format_local_time(today_check_out) if today_check_out else None,
                 'check_in_iso': safe_isoformat(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_iso': safe_isoformat(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_iso': safe_isoformat(today_check_out) if today_check_out else None,
                 'check_in_timestamp': safe_timestamp_ms(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_timestamp': safe_timestamp_ms(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_timestamp': safe_timestamp_ms(today_check_out) if today_check_out else None,
                 'worked_duration': worked_duration_str,
                 'status_label': today_status_label,
                 'is_checked_in': bool(today_attendance and today_attendance.check_in),
-                'is_checked_out': bool(today_attendance and today_attendance.check_out),
+                'is_checked_out': bool(today_check_out),
+                'auto_checked_out': bool(today_check_out and today_attendance.auto_checked_out),
             },
             'stats': {
                 'attendance_percent': attendance_percent,
@@ -1090,6 +1099,7 @@ def api_employee_me(request):
         'emp_type': employee.emp_type or 'Normal',
         'status': employee.status or 'Active',
         'blood_group': employee.blood_group or '',
+        'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
         'is_manager': bool(employee.is_manager),
         'managed_department': employee.managed_department or '',
         'is_superadmin': bool(employee.is_superadmin),
@@ -1581,6 +1591,15 @@ def edit_employee_view(request, emp_id):
             emp.emp_type = str(data.get('emp_type')).strip()
         if data.get('blood_group') is not None:
             emp.blood_group = str(data.get('blood_group')).strip()
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                emp.date_of_birth = dob
+            else:
+                emp.date_of_birth = None
         if data.get('status') is not None:
             emp.status = data.get('status')
         if 'is_manager' in data:
@@ -1821,6 +1840,7 @@ def employee_profile_view(request):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -1857,6 +1877,7 @@ def api_offer_roles(request):
 def api_master_data_get(request):
     return JsonResponse({
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
@@ -1877,6 +1898,9 @@ def api_master_data_save(request):
 
     if 'roles' in data and isinstance(data['roles'], list):
         settings.roles_json = json.dumps(data['roles'])
+    if 'role_details' in data:
+        roles_now = data['roles'] if isinstance(data.get('roles'), list) else get_master_roles()
+        save_role_details(settings, data['role_details'], roles_now)
     if 'departments' in data and isinstance(data['departments'], list):
         settings.departments_json = json.dumps(data['departments'])
     if 'durations' in data and isinstance(data['durations'], list):
@@ -1888,6 +1912,7 @@ def api_master_data_save(request):
         'success': True,
         'message': 'Master data updated successfully',
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
@@ -2815,6 +2840,7 @@ def api_employees_list(request):
         'status': e.status or 'Active',
         'salary': float(e.salary or 0),
         'blood_group': e.blood_group or '',
+        'date_of_birth': e.date_of_birth.isoformat() if e.date_of_birth else '',
         'offer_sent': bool(e.offer_sent),
         'offer_role': drafts.get(e.id).role_key if drafts.get(e.id) else None,
         'offer_role_title': drafts.get(e.id).role_title if drafts.get(e.id) else None,
@@ -2855,6 +2881,7 @@ def api_employee(request, emp_id):
         'reporting_manager_name': emp.reporting_manager.name if emp.reporting_manager else '',
         'salary': float(emp.salary or 0),
         'blood_group': emp.blood_group or '',
+        'date_of_birth': emp.date_of_birth.isoformat() if emp.date_of_birth else '',
         'remarks': emp.remarks or '',
         'rating': int(getattr(emp, 'rating', 0) or 0),
         'joining_date': emp.joining_date.isoformat() if emp.joining_date else None,
@@ -3395,21 +3422,33 @@ def checkin(request):
         if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
+    if record and record.check_in and not is_shift_active(record):
+        msg = 'You have already checked out today. Your shift is complete.'
+        if wants_json:
+            return JsonResponse({'success': False, 'message': msg, 'status': 'Shift Completed'}, status=400)
+        messages.error(request, msg)
+        return redirect('employee_dashboard')
+    # Assume the shift ends at 11:59 PM; a real Check Out click replaces this.
     if not record:
         record = Attendance.objects.create(
             employee_id=employee_id,
             date=today,
             check_in=timezone.now(),
+            check_out=end_of_day(today),
+            auto_checked_out=True,
             status='Present'
         )
     elif not record.check_in:
         record.check_in = timezone.now()
+        record.check_out = end_of_day(today)
+        record.auto_checked_out = True
         record.status = 'Present'
         record.save()
 
-    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+    if wants_json:
         return JsonResponse({
             'success': True,
             'message': 'Check-in successful!',
@@ -3431,19 +3470,23 @@ def checkout(request):
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
 
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
-    if not record:
-        record = Attendance.objects.create(
-            employee_id=employee_id,
-            date=today,
-            check_in=timezone.now(),
-            check_out=timezone.now(),
-            status='Present'
-        )
-    else:
-        record.check_out = timezone.now()
-        record.save()
+    error = None
+    if not record or not record.check_in:
+        error = 'You have not checked in today, so there is nothing to check out.'
+    elif not is_shift_active(record):
+        error = f'You already checked out today at {format_local_time(record.check_out)}.'
+    if error:
+        if wants_json:
+            return JsonResponse({'success': False, 'message': error}, status=400)
+        messages.error(request, error)
+        return redirect('employee_dashboard')
+
+    record.check_out = timezone.now()
+    record.auto_checked_out = False
+    record.save()
 
     diff_secs = safe_time_diff_seconds(record.check_out, record.check_in or record.check_out)
     hours = diff_secs // 3600
@@ -3505,8 +3548,9 @@ def attendance_view(request):
         records_list = []
         for r in records:
             dur_str = '--'
-            if r.check_in and r.check_out:
-                diff_s = safe_time_diff_seconds(r.check_out, r.check_in)
+            r_out = effective_check_out(r)  # None while the shift is active
+            if r.check_in and r_out:
+                diff_s = safe_time_diff_seconds(r_out, r.check_in)
                 h = diff_s // 3600
                 m = (diff_s % 3600) // 60
                 dur_str = f"{h}h {m}m" if h > 0 else f"{m}m"
@@ -3517,7 +3561,8 @@ def attendance_view(request):
                 'id': r.id,
                 'date': r.date.strftime('%d %b %Y') if r.date else '',
                 'check_in': format_local_time(r.check_in) or '--:--',
-                'check_out': format_local_time(r.check_out) or '--:--',
+                'check_out': format_local_time(r_out) or '--:--',
+                'auto_checked_out': bool(r_out and r.auto_checked_out),
                 'worked_duration': dur_str,
                 'status': r.status
             })
@@ -3598,7 +3643,8 @@ def attendance_management(request):
                 'department': emp.department if emp else '',
                 'designation': emp.designation if emp else '',
                 'check_in': format_local_time(r.check_in) or '--',
-                'check_out': format_local_time(r.check_out) or '--',
+                'check_out': format_local_time(effective_check_out(r)) or '--',
+                'auto_checked_out': bool(effective_check_out(r) and r.auto_checked_out),
                 'status': r.status or 'Present',
             })
         return JsonResponse({
@@ -3646,8 +3692,11 @@ def export_attendance(request):
             "Type": emp.emp_type if emp else "Normal",
             "Department": emp.department if emp else "",
             "Designation": emp.designation if emp else "",
-            "Check In": record.check_in.strftime('%I:%M %p') if record.check_in else "--",
-            "Check Out": record.check_out.strftime('%I:%M %p') if record.check_out else "--",
+            "Check In": format_local_time(record.check_in) or "--",
+            "Check Out": (
+                (format_local_time(effective_check_out(record)) + (" (Auto)" if record.auto_checked_out else ""))
+                if effective_check_out(record) else "--"
+            ),
             "Status": record.status or "Present"
         })
 
@@ -3963,7 +4012,25 @@ def update_profile_view(request):
             data = {}
         blood_group = data.get('blood_group', '').strip()
     else:
+        data = request.POST
         blood_group = request.POST.get('blood_group', '').strip()
+
+    # Phone and date of birth (employee self-service). Invalid input saves nothing.
+    if isinstance(target_user, Employee):
+        if 'phone' in data:
+            phone = normalize_indian_phone(data.get('phone'))
+            if not phone:
+                return JsonResponse({'success': False, 'message': 'Enter a valid 10-digit Indian mobile number.'}, status=400)
+            target_user.phone = phone
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                target_user.date_of_birth = dob
+            else:
+                target_user.date_of_birth = None
 
     if isinstance(target_user, Employee) and blood_group:
         allowed_groups = {'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'}
@@ -3976,6 +4043,8 @@ def update_profile_view(request):
             'success': True,
             'message': 'Profile updated successfully!',
             'blood_group': getattr(target_user, 'blood_group', None),
+            'phone': getattr(target_user, 'phone', None),
+            'date_of_birth': target_user.date_of_birth.isoformat() if getattr(target_user, 'date_of_birth', None) else '',
             'has_photo': bool(getattr(target_user, 'profile_pic_data', None)),
             'avatar_url': get_employee_avatar_base64(target_user) or f"/employee/{target_user.id}/avatar"
         })
@@ -3999,6 +4068,7 @@ def view_id_card(request, emp_id):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'has_photo': bool(employee.profile_pic_data),
                 'avatar_url': get_employee_avatar_base64(employee) or f"/employee/{employee.id}/avatar",

@@ -66,7 +66,7 @@
             <div class="attendance-status">
                 {% if not today_attendance %}
                     <span class="badge-pill" style="background: #e53e3e; color: white;">Absent / Not Checked In</span>
-                {% elif today_attendance.check_in and not today_attendance.check_out %}
+                {% elif today_attendance.check_in and not effective_check_out(today_attendance) %}
                     <span class="badge-pill badge-active">Present (Active)</span>
                 {% else %}
                     <span class="badge-pill" style="background: #2b6cb0; color: white;">Shift Completed</span>
@@ -74,12 +74,12 @@
             </div>
 
             <div class="attendance-time">
-                <h2>{{ today_attendance.check_in.strftime('%I:%M %p') if today_attendance and today_attendance.check_in else '--:--' }}</h2>
+                <h2>{{ today_attendance.check_in|local_hm if today_attendance else '--:--' }}</h2>
                 <small>Check In</small>
             </div>
 
             <div class="attendance-time">
-                <h2>{{ today_attendance.check_out.strftime('%I:%M %p') if today_attendance and today_attendance.check_out else '--:--' }}</h2>
+                <h2>{{ effective_check_out(today_attendance)|local_hm if today_attendance else '--:--' }}</h2>
                 <small>Check Out</small>
             </div>
 
@@ -88,7 +88,7 @@
                     <a href="{{ url_for('checkin') }}" class="btn btn-success">
                         <i class="fas fa-fingerprint"></i> Mark Attendance
                     </a>
-                {% elif today_attendance.check_in and not today_attendance.check_out %}
+                {% elif today_attendance.check_in and not effective_check_out(today_attendance) %}
                     <a href="{{ url_for('checkout') }}" class="btn btn-primary">
                         <i class="fas fa-sign-out-alt"></i> Check Out
                     </a>
