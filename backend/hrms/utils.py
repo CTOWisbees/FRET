@@ -221,6 +221,111 @@ def get_master_roles():
             pass
     return DEFAULT_MASTER_ROLES
 
+# Starting JD shown in Settings → Roles until HR edits it: a one-line summary and brief core
+# responsibilities, reworded from each role's offer letter JD (ROLE_DATA in pdf_generator.py).
+# Only the role-specific points are kept; the conduct points every role repeats
+# (confidentiality, teamwork, timely reporting) are left out. Roles without a JD start empty.
+ROLE_JD_DEFAULTS = {
+    "IT Intern – Web & Automation Developer": {
+        "intro": "Hands-on web development, automation and AI work on internal WisBees tools.",
+        "responsibilities": ["Build web apps, dashboards and APIs", "Create automation and workflow tools",
+                             "Prototype AI apps (LLM, RAG)", "Test, debug and improve performance",
+                             "Write technical documentation", "Research new technologies"],
+    },
+    "Equity Research Intern": {
+        "intro": "Hands-on equity research, financial analysis and investment evaluation.",
+        "responsibilities": ["Analyse listed stocks across sectors", "Write sector and company reports",
+                             "Track markets, macros and regulations", "Support financial models and valuations",
+                             "Verify data from filings and reports", "Summarise earnings and management calls"],
+    },
+    "HR Intern": {
+        "intro": "Hands-on recruitment, onboarding, HR operations and employee engagement.",
+        "responsibilities": ["Source, screen and schedule candidates", "Onboarding, documentation and records",
+                             "Maintain HR databases and reports", "Coordinate engagement and internship programs",
+                             "Support HR policies and processes"],
+    },
+    "Legal, Secretarial and Compliance Intern": {
+        "intro": "Practical corporate law, secretarial and SEBI compliance work.",
+        "responsibilities": ["Share transfers and corporate documents", "Partnership, LLP and company registrations",
+                             "SEBI Investment Adviser compliance", "Compliance calendar and deadlines",
+                             "SCORES complaints and registers", "Client KYC and agreements",
+                             "Track SEBI and IAASB circulars", "Board resolutions and minutes",
+                             "Draft contracts, NDAs and MOUs", "Director appointment and resignation filings",
+                             "Legal support to Founder's Office"],
+    },
+    "Digital Marketing Intern": {
+        "intro": "Hands-on social media, content, campaigns and brand building.",
+        "responsibilities": ["Create social and web content", "SEO, email and online promotions",
+                             "Manage social accounts and metrics", "Market and competitor research",
+                             "Design marketing materials", "Events, leads and brand awareness",
+                             "Marketing reports and campaign records"],
+    },
+    "Finance Content Writer Intern": {
+        "intro": "Writing clear finance content for investors, students and readers.",
+        "responsibilities": ["Write finance articles, blogs, newsletters", "Simplify complex financial concepts",
+                             "Prepare financial literacy materials", "Research market and economic trends",
+                             "Plan and proofread content", "Keep content accurate and compliant"],
+    },
+    "Wealth Management Intern": {
+        "intro": "Hands-on financial planning, investment products and client portfolio work.",
+        "responsibilities": ["Research funds, stocks, bonds, PMS, AIFs", "Portfolio and asset allocation reviews",
+                             "Prepare client investment reports", "Market and economic research",
+                             "Financial planning presentations", "Client onboarding and documentation",
+                             "Investor awareness content", "Maintain wealth management records"],
+    },
+    "Research and Content Analyst Intern": {
+        "intro": "Researching markets and turning finance into clear investor content.",
+        "responsibilities": ["Data-driven research articles", "Articles, newsletters and market updates",
+                             "Simplify complex financial concepts", "SEO content for web and email",
+                             "Research trending financial topics", "Keep content accurate and compliant"],
+    },
+}
+
+
+def _clean_role_detail(detail):
+    """Normalise one role's JD to {"intro": str, "responsibilities": [non-empty str, ...]}."""
+    if not isinstance(detail, dict):
+        detail = {}
+    intro = str(detail.get('intro') or '').strip()
+    items = detail.get('responsibilities') or []
+    if not isinstance(items, list):
+        items = []
+    return {'intro': intro, 'responsibilities': [str(i).strip() for i in items if str(i).strip()]}
+
+
+def get_role_details(roles=None):
+    """JD for every current role: saved in Settings, else ROLE_JD_DEFAULTS, else empty."""
+    roles = roles if roles is not None else get_master_roles()
+    saved = {}
+    settings = CompanySettings.objects.first()
+    if settings and settings.role_details_json:
+        try:
+            saved = json.loads(settings.role_details_json) or {}
+        except Exception:
+            saved = {}
+    details = {}
+    for role in roles:
+        if role in saved:
+            details[role] = _clean_role_detail(saved[role])
+        else:
+            details[role] = _clean_role_detail(ROLE_JD_DEFAULTS.get(role, {}))
+    return details
+
+
+def save_role_details(settings, role_details, roles):
+    """Merge incoming JDs over the saved ones, keeping only current roles (a deleted role's JD is dropped)."""
+    if not isinstance(role_details, dict):
+        return
+    try:
+        merged = json.loads(settings.role_details_json or '{}') or {}
+    except Exception:
+        merged = {}
+    merged.update(role_details)
+    settings.role_details_json = json.dumps(
+        {role: _clean_role_detail(merged[role]) for role in roles if role in merged}
+    )
+
+
 def get_master_departments():
     settings = CompanySettings.objects.first()
     if settings and settings.departments_json:

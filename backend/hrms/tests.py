@@ -138,3 +138,75 @@ class AssumeEndOfDayMigrationTests(TestCase):
         self.assertTrue(open_rec.auto_checked_out)
         self.assertEqual(closed.check_out, closed_at)
         self.assertFalse(closed.auto_checked_out)
+
+
+class RoleJobDescriptionTests(TestCase):
+    IT = 'IT Intern – Web & Automation Developer'
+
+    def get(self):
+        return self.client.get('/api/master-data').json()
+
+    def save(self, payload):
+        import json
+        res = self.client.post('/api/settings/master-data', json.dumps(payload),
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        return res.json()
+
+    def test_roles_with_an_offer_letter_jd_start_with_a_brief_reworded_version(self):
+        from pdf_generator import ROLE_DATA
+        details = self.get()['role_details']
+        for role, letter in ROLE_DATA.items():
+            jd = details[role]
+            self.assertTrue(jd['intro'], role)
+            self.assertLessEqual(len(jd['intro']), 90, role)
+            self.assertTrue(jd['responsibilities'], role)
+            self.assertLessEqual(len(jd['responsibilities']), len(letter['responsibilities']), role)
+            for item in jd['responsibilities']:
+                self.assertLessEqual(len(item.split()), 6, (role, item))
+                self.assertNotIn(item, letter['responsibilities'], (role, item))
+        self.assertNotEqual(details[self.IT]['intro'], ROLE_DATA[self.IT]['intro'])
+
+    def test_roles_without_an_offer_letter_jd_start_empty(self):
+        from pdf_generator import ROLE_DATA
+        details = self.get()['role_details']
+        for role in details:
+            if role not in ROLE_DATA:
+                self.assertEqual(details[role], {'intro': '', 'responsibilities': []}, role)
+
+    def test_unknown_role_starts_empty(self):
+        roles = self.get()['roles'] + ['Office Manager']
+        data = self.save({'roles': roles})
+        self.assertEqual(data['role_details']['Office Manager'], {'intro': '', 'responsibilities': []})
+
+    def test_saved_jd_is_returned_and_blank_bullets_dropped(self):
+        roles = self.get()['roles']
+        data = self.save({'roles': roles, 'role_details': {
+            'Software Engineer': {'intro': ' Builds things. ', 'responsibilities': ['Write code', '  ', 'Review PRs']},
+        }})
+        self.assertEqual(data['role_details']['Software Engineer'],
+                         {'intro': 'Builds things.', 'responsibilities': ['Write code', 'Review PRs']})
+
+    def test_rename_keeps_jd_and_delete_drops_it(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
+        renamed = ['Head of Marketing' if r == 'Marketing Lead' else r for r in roles]
+        data = self.save({'roles': renamed, 'role_details': {'Head of Marketing': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
+        self.assertEqual(data['role_details']['Head of Marketing']['intro'], 'Leads marketing.')
+        self.assertNotIn('Marketing Lead', data['role_details'])
+        kept = [r for r in renamed if r != 'Head of Marketing']
+        data = self.save({'roles': kept, 'role_details': {'Head of Marketing': {'intro': 'x', 'responsibilities': []}}})
+        self.assertNotIn('Head of Marketing', data['role_details'])
+
+    def test_saving_roles_only_does_not_wipe_jds(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
+        data = self.save({'departments': ['Engineering']})
+        self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
+
+    def test_saving_one_role_jd_keeps_other_saved_jds(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
+        data = self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': []}}})
+        self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
+        self.assertEqual(data['role_details']['Marketing Lead']['intro'], 'Leads marketing.')

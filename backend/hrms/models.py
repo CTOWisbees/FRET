@@ -185,6 +185,8 @@ class CompanySettings(models.Model):
     roles_json = models.TextField(null=True, blank=True)
     departments_json = models.TextField(null=True, blank=True)
     durations_json = models.TextField(null=True, blank=True)
+    # {role name: {"intro": str, "responsibilities": [str, ...]}}, edited in Settings → Roles.
+    role_details_json = models.TextField(null=True, blank=True)
 
     class Meta:
         db_table = 'company_settings'

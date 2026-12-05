@@ -36,6 +36,7 @@ from hrms.utils import (
     _purge_expired_research_reports, _research_report_or_403,
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
     get_master_roles, get_master_departments, get_master_durations,
+    get_role_details, save_role_details,
     end_of_day, is_shift_active, effective_check_out
 )
 from pdf_generator import (
@@ -1863,6 +1864,7 @@ def api_offer_roles(request):
 def api_master_data_get(request):
     return JsonResponse({
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
@@ -1883,6 +1885,9 @@ def api_master_data_save(request):
 
     if 'roles' in data and isinstance(data['roles'], list):
         settings.roles_json = json.dumps(data['roles'])
+    if 'role_details' in data:
+        roles_now = data['roles'] if isinstance(data.get('roles'), list) else get_master_roles()
+        save_role_details(settings, data['role_details'], roles_now)
     if 'departments' in data and isinstance(data['departments'], list):
         settings.departments_json = json.dumps(data['departments'])
     if 'durations' in data and isinstance(data['durations'], list):
@@ -1894,6 +1899,7 @@ def api_master_data_save(request):
         'success': True,
         'message': 'Master data updated successfully',
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
