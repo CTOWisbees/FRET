@@ -25,6 +25,7 @@ export default function EmployeeDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
+  const [alertIsError, setAlertIsError] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [liveDuration, setLiveDuration] = useState<string>('');
@@ -117,18 +118,28 @@ export default function EmployeeDashboardPage() {
     todayAttendance?.check_in_iso
   ]);
 
+  // Show the backend's reason (e.g. "already checked out") and resync the card with the server.
+  const showActionError = (err: any, fallback: string) => {
+    setAlertIsError(true);
+    setAlertMessage(err?.response?.data?.message || fallback);
+    fetchDashboardData();
+    setTimeout(() => setAlertMessage(null), 6000);
+  };
+
   // Check In handler
   const handleCheckin = async () => {
     try {
       setActionLoading(true);
       const res = await api.post('/attendance/checkin');
       if (res.data?.success) {
+        setAlertIsError(false);
         setAlertMessage(`Check-in successful at ${res.data.check_in}`);
         await fetchDashboardData();
         setTimeout(() => setAlertMessage(null), 4000);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Checkin error:', err);
+      showActionError(err, 'Check-in failed. Please try again.');
     } finally {
       setActionLoading(false);
     }
@@ -141,12 +152,14 @@ export default function EmployeeDashboardPage() {
       setShowCheckoutModal(false);
       const res = await api.post('/attendance/checkout');
       if (res.data?.success) {
+        setAlertIsError(false);
         setAlertMessage(`Check-out successful! Total Shift Worked: ${res.data.worked_duration || 'Recorded'}`);
         await fetchDashboardData();
         setTimeout(() => setAlertMessage(null), 5000);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Checkout error:', err);
+      showActionError(err, 'Check-out failed. Please try again.');
     } finally {
       setActionLoading(false);
     }
@@ -209,12 +222,17 @@ export default function EmployeeDashboardPage() {
 
         <main className="p-4 sm:p-8 flex-1 overflow-y-auto space-y-6 max-w-7xl mx-auto w-full">
           {/* Flash Alert Banner */}
-          {alertMessage && (
-            <div className="flex items-center space-x-2 px-4 py-3 bg-[#E6FDF4] border border-[#A7F3D0] rounded-xl text-emerald-800 text-sm font-medium animate-fadeIn">
+          {alertMessage && (alertIsError ? (
+            <div role="alert" className="flex items-center space-x-2 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-sm font-medium animate-fadeIn">
+              <AlertCircle className="w-4 h-4 text-red-600" />
+              <span>{alertMessage}</span>
+            </div>
+          ) : (
+            <div role="status" className="flex items-center space-x-2 px-4 py-3 bg-[#E6FDF4] border border-[#A7F3D0] rounded-xl text-emerald-800 text-sm font-medium animate-fadeIn">
               <Check className="w-4 h-4 text-emerald-600" />
               <span>{alertMessage}</span>
             </div>
-          )}
+          ))}
 
           {/* ─── 1. GREETING & APPLY FOR LEAVE BUTTON ─── */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

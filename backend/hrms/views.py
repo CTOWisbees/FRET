@@ -724,19 +724,22 @@ def reset_password_view(request):
 
 
 def resolve_employee_id(request):
-    emp_id = request.headers.get('X-Employee-Id')
-    if emp_id:
-        try:
-            return int(emp_id)
-        except Exception:
-            pass
-
+    # The logged-in employee (resolved by AuthMiddleware from the session or token)
+    # wins over the raw X-Employee-Id header. The frontend puts the *account* id in
+    # that header, which differs from the employee id once any employee lacks an account.
     user = getattr(request, 'current_user', None)
     if user and getattr(user, 'is_authenticated', False):
         if isinstance(user, EmployeeAccount):
             return user.employee_id
         if isinstance(user, Employee):
             return user.id
+
+    emp_id = request.headers.get('X-Employee-Id')
+    if emp_id:
+        try:
+            return int(emp_id)
+        except Exception:
+            pass
 
     auth_header = request.headers.get('Authorization') or request.headers.get('X-User-Auth')
     if auth_header:
@@ -3395,8 +3398,15 @@ def checkin(request):
         if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
+    if record and record.check_in and record.check_out:
+        msg = 'You have already checked out today. Your shift is complete.'
+        if wants_json:
+            return JsonResponse({'success': False, 'message': msg, 'status': 'Shift Completed'}, status=400)
+        messages.error(request, msg)
+        return redirect('employee_dashboard')
     if not record:
         record = Attendance.objects.create(
             employee_id=employee_id,
@@ -3409,7 +3419,7 @@ def checkin(request):
         record.status = 'Present'
         record.save()
 
-    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+    if wants_json:
         return JsonResponse({
             'success': True,
             'message': 'Check-in successful!',
@@ -3431,19 +3441,22 @@ def checkout(request):
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
 
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
-    if not record:
-        record = Attendance.objects.create(
-            employee_id=employee_id,
-            date=today,
-            check_in=timezone.now(),
-            check_out=timezone.now(),
-            status='Present'
-        )
-    else:
-        record.check_out = timezone.now()
-        record.save()
+    error = None
+    if not record or not record.check_in:
+        error = 'You have not checked in today, so there is nothing to check out.'
+    elif record.check_out:
+        error = f'You already checked out today at {format_local_time(record.check_out)}.'
+    if error:
+        if wants_json:
+            return JsonResponse({'success': False, 'message': error}, status=400)
+        messages.error(request, error)
+        return redirect('employee_dashboard')
+
+    record.check_out = timezone.now()
+    record.save()
 
     diff_secs = safe_time_diff_seconds(record.check_out, record.check_in or record.check_out)
     hours = diff_secs // 3600
