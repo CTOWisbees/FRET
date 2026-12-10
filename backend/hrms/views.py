@@ -27,6 +27,7 @@ from hrms.models import (
     EmailConfig, CompanySettings, OfferLetterDraft, Announcement, ResearchReport,
     KRAItem
 )
+from hrms.ratelimit import rate_limit
 from hrms.utils import (
     UPLOAD_DIR, RESEARCH_UPLOAD_DIR, ALLOWED_EXTENSIONS, allowed_file,
     RESEARCH_REPORT_RETENTION_DAYS,
@@ -142,6 +143,7 @@ def index(request):
 
 
 @csrf_exempt
+@rate_limit('login', 5, 900, failures_only=True)
 def login_view(request):
     if request.method == 'OPTIONS':
         response = HttpResponse(status=200)
@@ -559,6 +561,7 @@ def _send_reset_password_email(recipient_email, user_name, reset_link):
 
 
 @csrf_exempt
+@rate_limit('forgot', 5, 3600)
 def forgot_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -641,6 +644,7 @@ def forgot_password_view(request):
 
 
 @csrf_exempt
+@rate_limit('reset', 5, 900, failures_only=True)
 def reset_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -1160,6 +1164,7 @@ def employee_logout_view(request):
 
 
 @csrf_exempt
+@rate_limit('register', 5, 900)
 def register_view(request):
     if request.method == 'POST':
         is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
@@ -1245,6 +1250,7 @@ def register_view(request):
 
 
 @csrf_exempt
+@rate_limit('resend-otp', 5, 900)
 def resend_otp_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
     if request.method == 'POST':
@@ -1294,6 +1300,7 @@ def resend_otp_view(request):
 
 
 @csrf_exempt
+@rate_limit('otp', 5, 900, failures_only=True)
 def verify_otp_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -2011,6 +2018,7 @@ def api_offer_draft_save(request):
 
 @csrf_exempt
 @hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_offer(request):
     """Generates offer letter and matching email body using Groq AI for any role."""
     try:
@@ -2057,6 +2065,7 @@ def api_ai_generate_offer(request):
 
 @csrf_exempt
 @hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_experience(request):
     """Generates experience certificate content and email body using Groq AI."""
     try:
@@ -4308,6 +4317,7 @@ def get_analyst_coverage(request, symbol):
 
 @csrf_exempt
 @require_POST
+@rate_limit('ai', 20, 3600, by='user')
 def rephrase_text(request):
     try:
         data = json.loads(request.body)

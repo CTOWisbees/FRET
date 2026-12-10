@@ -401,3 +401,42 @@ class BlockedByDefaultTests(TestCase):
     def test_the_login_check_still_lets_the_signed_in_through(self):
         self.assertEqual(self.get('/api/master-data', self.emp_tok).status_code, 200)
         self.assertEqual(self.get('/api/employee/me', self.emp_tok).status_code, 200)
+
+
+class RateLimitTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='HR', email='hr@example.com')
+        self.hr.set_password('right-pass'); self.hr.save()
+
+    def login(self, password, email='hr@example.com'):
+        return self.client.post('/login', json.dumps({'email': email, 'password': password, 'login_type': 'hr'}),
+                                content_type='application/json', HTTP_ACCEPT='application/json')
+
+    def test_five_wrong_passwords_lock_that_email_for_a_while(self):
+        for _ in range(5):
+            self.assertEqual(self.login('wrong').status_code, 400)
+        res = self.login('right-pass')
+        self.assertEqual(res.status_code, 429)
+        self.assertIn('Too many attempts', res.json()['message'])
+        self.assertEqual(res['Retry-After'], '900')
+
+    def test_correct_sign_ins_are_never_held_back_and_other_emails_are_unaffected(self):
+        for _ in range(8):
+            self.assertEqual(self.login('right-pass').status_code, 200)
+        for _ in range(5):
+            self.login('wrong', 'someone-else@example.com')
+        self.assertEqual(self.login('right-pass').status_code, 200)
+
+    def test_ai_endpoints_allow_twenty_calls_an_hour_per_user(self):
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{self.hr.id}'}
+        codes = [self.client.get('/api/ai/generate-offer', **auth).status_code for _ in range(21)]
+        self.assertNotIn(429, codes[:20])
+        self.assertEqual(codes[20], 429)
+
+    def test_a_flood_of_requests_from_one_user_is_stopped(self):
+        from unittest import mock
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{self.hr.id}'}
+        with mock.patch('hrms.middleware.REQUESTS_PER_MINUTE', 3):
+            codes = [self.client.get('/api/master-data', **auth).status_code for _ in range(4)]
+        self.assertEqual(codes, [200, 200, 200, 429])

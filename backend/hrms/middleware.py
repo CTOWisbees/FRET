@@ -3,6 +3,7 @@ import re
 from django.http import HttpResponseRedirect, JsonResponse
 
 from hrms.models import HR, EmployeeAccount, Employee
+from hrms.ratelimit import client_ip, count_hit, too_many_requests
 
 # Everything not listed here needs a signed-in user. Keep this list short.
 PUBLIC_PATHS = {
@@ -16,6 +17,8 @@ PUBLIC_PATHS = {
 }
 PUBLIC_PREFIXES = ('static/', 'admin/', 'signature/', 'api/signature/')  # admin has its own login
 PUBLIC_PATTERNS = (re.compile(r'^(api/)?employee/\d+/avatar$'),)        # profile photos in <img> tags
+
+REQUESTS_PER_MINUTE = 120  # per signed-in user, or per address for visitors
 
 
 def is_public(path):
@@ -114,6 +117,10 @@ class AuthMiddleware:
 
         if request.method == 'OPTIONS':
             return self.get_response(request)
+
+        who = f'{type(user).__name__}:{user.id}' if user.is_authenticated else f'ip:{client_ip(request)}'
+        if count_hit(f'all:{who}', 60) > REQUESTS_PER_MINUTE:
+            return too_many_requests(60)
 
         if not user.is_authenticated and not is_public(request.path_info):
             if wants_json(request):
