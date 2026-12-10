@@ -1,5 +1,7 @@
 import datetime
+import json
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
@@ -147,7 +149,7 @@ class RoleJobDescriptionTests(TestCase):
         self.hr = HR.objects.create(name='Settings HR', email='settings.hr@example.com')
 
     def get(self):
-        return self.client.get('/api/master-data').json()
+        return self.client.get('/api/master-data', HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}').json()
 
     def save(self, payload):
         import json
@@ -339,3 +341,63 @@ class AnonymousAccessTests(TestCase):
         token = f'hr:{self.hr.id}'
         self.assertEqual(self.call('get', '/api/profile', token).status_code, 200)
         self.assertEqual(self.call('get', '/api/stats', token).status_code, 200)
+
+
+class BlockedByDefaultTests(TestCase):
+    """Visitors who are not signed in only reach the short public list."""
+
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='Real HR', email='hr@example.com')
+        self.hr.set_password('pw'); self.hr.save()
+        self.emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        self.other = Employee.objects.create(name='Other', email='other@example.com')
+        self.account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+        self.hr_tok, self.emp_tok = f'hr:{self.hr.id}', f'emp:{self.account.id}'
+
+    def get(self, url, token=None, **extra):
+        headers = {'HTTP_ACCEPT': 'application/json', **extra}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        return self.client.get(url, **headers)
+
+    def post(self, url, body=None, token=None):
+        headers = {'HTTP_ACCEPT': 'application/json'}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        return self.client.post(url, json.dumps(body or {}), content_type='application/json', **headers)
+
+    def test_visitors_with_no_login_are_refused_on_every_route_that_used_to_answer(self):
+        for url in ['/api/attendance-management', '/attendance/export', f'/employee/{self.emp.id}/id-card',
+                    '/api/master-data', '/api/nda/template', '/api/notifications/tenure', '/api/kra',
+                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info']:
+            self.assertEqual(self.get(url).status_code, 401, url)
+        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete']:
+            self.assertEqual(self.post(url).status_code, 401, url)
+
+    def test_pages_send_a_visitor_to_login(self):
+        res = self.client.get('/employees/add')
+        self.assertEqual((res.status_code, res['Location']), (302, '/login'))
+
+    def test_the_public_list_still_answers_visitors(self):
+        self.assertEqual(self.client.get('/login').status_code, 200)
+        self.assertEqual(self.client.get('/forgot-password').status_code, 200)
+        self.assertNotEqual(self.client.get(f'/employee/{self.emp.id}/avatar').status_code, 401)
+
+    def test_employees_are_refused_on_hr_actions_and_hr_gets_through(self):
+        for method, url in [('get', '/api/attendance-management'), ('get', '/attendance/export'),
+                            ('post', '/api/employees/1/clone'), ('post', '/api/employee/1/remark'),
+                            ('post', '/settings/company'), ('post', '/employees/99/delete'),
+                            ('get', '/api/ai/generate-offer'), ('get', '/api/notifications/tenure')]:
+            call = self.get if method == 'get' else self.post
+            self.assertEqual(call(url, token=self.emp_tok).status_code, 403, url)
+            self.assertNotIn(call(url, token=self.hr_tok).status_code, (401, 403), url)
+
+    def test_an_employee_opens_only_their_own_id_card(self):
+        self.assertEqual(self.get(f'/employee/{self.emp.id}/id-card', self.emp_tok).status_code, 200)
+        self.assertEqual(self.get(f'/employee/{self.other.id}/id-card', self.emp_tok).status_code, 403)
+        self.assertEqual(self.get(f'/employee/{self.other.id}/id-card', self.hr_tok).status_code, 200)
+
+    def test_the_login_check_still_lets_the_signed_in_through(self):
+        self.assertEqual(self.get('/api/master-data', self.emp_tok).status_code, 200)
+        self.assertEqual(self.get('/api/employee/me', self.emp_tok).status_code, 200)

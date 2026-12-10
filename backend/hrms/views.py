@@ -1496,6 +1496,7 @@ def employees_view(request):
 
 
 @csrf_exempt
+@hr_required
 def add_employee_view(request):
     if request.method == 'POST':
         try:
@@ -1681,6 +1682,7 @@ def edit_employee_view(request, emp_id):
 
 
 @csrf_exempt
+@hr_required
 def api_update_employee_remark(request, emp_id):
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed'}, status=405)
@@ -1711,6 +1713,7 @@ def api_update_employee_remark(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def delete_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if emp.status == 'Active':
@@ -1730,6 +1733,7 @@ def delete_employee_view(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def clone_employee_view(request, emp_id):
     """
     Clones an existing employee record to transition them into a new role/appointment (e.g., Intern -> Trainee -> Full-time).
@@ -2006,6 +2010,7 @@ def api_offer_draft_save(request):
 
 
 @csrf_exempt
+@hr_required
 def api_ai_generate_offer(request):
     """Generates offer letter and matching email body using Groq AI for any role."""
     try:
@@ -2051,6 +2056,7 @@ def api_ai_generate_offer(request):
 
 
 @csrf_exempt
+@hr_required
 def api_ai_generate_experience(request):
     """Generates experience certificate content and email body using Groq AI."""
     try:
@@ -2624,6 +2630,7 @@ def save_email_config(request):
 
 
 @csrf_exempt
+@hr_required
 def save_company_settings(request):
     company = CompanySettings.objects.first()
     if not company:
@@ -3618,6 +3625,7 @@ def attendance_view(request):
 
 
 @csrf_exempt
+@hr_required
 def attendance_management(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -3686,6 +3694,7 @@ def attendance_management(request):
 
 
 @csrf_exempt
+@hr_required
 def export_attendance(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -4079,6 +4088,9 @@ def update_profile_view(request):
 @csrf_exempt
 def view_id_card(request, emp_id):
     employee = get_object_or_404(Employee, id=emp_id)
+    viewer = getattr(request, 'current_user', None)
+    if isinstance(viewer, EmployeeAccount) and viewer.employee_id != emp_id:
+        return unauthorized_response(request, signed_in=True)
     if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.GET.get('format') == 'json':
         return JsonResponse({
             'employee': {
@@ -5128,6 +5140,7 @@ def api_update_employee_role_access(request, emp_id):
 # ─────────────── TENURE & INTERNSHIP NOTIFICATIONS ───────────────
 
 @csrf_exempt
+@hr_required
 def api_tenure_notifications(request):
     """
     Returns employees/interns whose tenure is ending soon (within 30 days)

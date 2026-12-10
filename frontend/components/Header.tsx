@@ -88,6 +88,12 @@ export default function Header({
 
   // Fetch tenure notifications
   const fetchNotifications = async () => {
+    // Tenure alerts are for HR only; the server refuses employees.
+    try {
+      if (JSON.parse(localStorage.getItem('fret_user') || '{}').role !== 'hr') return;
+    } catch {
+      return;
+    }
     try {
       setLoadingNotifs(true);
       const res = await api.get('/api/notifications/tenure');

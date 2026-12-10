@@ -1,4 +1,33 @@
+import re
+
+from django.http import HttpResponseRedirect, JsonResponse
+
 from hrms.models import HR, EmployeeAccount, Employee
+
+# Everything not listed here needs a signed-in user. Keep this list short.
+PUBLIC_PATHS = {
+    '', 'login', 'employee-login', 'logout', 'employee-logout',
+    'register', 'api/register', 'verify-otp', 'api/verify-otp', 'resend-otp', 'api/resend-otp',
+    'forgot-password', 'api/forgot-password', 'reset-password', 'api/reset-password',
+    'newsletter/unsubscribe',  # linked from emails
+    'letterhead',              # loaded by <img> tags, which cannot send a token
+    # TEMPORARY: left reachable until it is removed (it resets one HR password to a fixed value).
+    'temp-reset-password-xyz',
+}
+PUBLIC_PREFIXES = ('static/', 'admin/', 'signature/', 'api/signature/')  # admin has its own login
+PUBLIC_PATTERNS = (re.compile(r'^(api/)?employee/\d+/avatar$'),)        # profile photos in <img> tags
+
+
+def is_public(path):
+    path = path.strip('/')
+    return (path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
+            or any(pattern.match(path) for pattern in PUBLIC_PATTERNS))
+
+
+def wants_json(request):
+    return (request.headers.get('Accept') == 'application/json'
+            or request.content_type == 'application/json'
+            or request.path.startswith('/api/'))
 
 class AnonymousUser:
     is_authenticated = False
@@ -83,5 +112,12 @@ class AuthMiddleware:
         if not hasattr(request, 'user') or not request.user.is_authenticated:
             request.user = user
 
-        response = self.get_response(request)
-        return response
+        if request.method == 'OPTIONS':
+            return self.get_response(request)
+
+        if not user.is_authenticated and not is_public(request.path_info):
+            if wants_json(request):
+                return JsonResponse({'success': False, 'message': 'Not signed in.', 'error': 'Not signed in.'}, status=401)
+            return HttpResponseRedirect('/login')
+
+        return self.get_response(request)
