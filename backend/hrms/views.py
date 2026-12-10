@@ -61,6 +61,25 @@ def login_required_custom(view_func):
     return wrapper
 
 
+def unauthorized_response(request, signed_in=False):
+    """401 when nobody is signed in, 403 when an employee reaches an HR-only endpoint (pages go to login)."""
+    message = 'HR access required.' if signed_in else 'Not signed in.'
+    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': message, 'error': message}, status=403 if signed_in else 401)
+    return redirect('login')
+
+
+def hr_required(view_func):
+    """HR-only endpoint: anonymous visitors and employees are refused."""
+    def wrapper(request, *args, **kwargs):
+        user = getattr(request, 'current_user', None)
+        if isinstance(user, HR) and user.is_authenticated:
+            return view_func(request, *args, **kwargs)
+        return unauthorized_response(request, signed_in=bool(user and getattr(user, 'is_authenticated', False)))
+    wrapper.__name__ = view_func.__name__
+    return wrapper
+
+
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo('Asia/Kolkata')
@@ -1567,6 +1586,7 @@ def add_employee_view(request):
 
 
 @csrf_exempt
+@hr_required
 def edit_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if request.method == 'POST':
@@ -1884,6 +1904,7 @@ def api_master_data_get(request):
 
 
 @csrf_exempt
+@hr_required
 def api_master_data_save(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
@@ -2824,6 +2845,7 @@ def get_cached_employees():
     return emps
 
 @csrf_exempt
+@hr_required
 def api_employees_list(request):
     emps = get_cached_employees()
     drafts = {d.employee_id: d for d in OfferLetterDraft.objects.filter(employee_id__in=[e.id for e in emps])}
@@ -2860,6 +2882,7 @@ def api_employees_list(request):
 
 
 @csrf_exempt
+@hr_required
 def api_employee(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     return JsonResponse({
