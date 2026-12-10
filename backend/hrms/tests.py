@@ -3,7 +3,7 @@ import datetime
 from django.test import TestCase
 from django.utils import timezone
 
-from hrms.models import Attendance, Employee, EmployeeAccount
+from hrms.models import HR, Attendance, Employee, EmployeeAccount
 
 
 class CheckinCheckoutTests(TestCase):
@@ -143,13 +143,16 @@ class AssumeEndOfDayMigrationTests(TestCase):
 class RoleJobDescriptionTests(TestCase):
     IT = 'IT Intern – Web & Automation Developer'
 
+    def setUp(self):
+        self.hr = HR.objects.create(name='Settings HR', email='settings.hr@example.com')
+
     def get(self):
         return self.client.get('/api/master-data').json()
 
     def save(self, payload):
         import json
         res = self.client.post('/api/settings/master-data', json.dumps(payload),
-                               content_type='application/json')
+                               content_type='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}')
         self.assertEqual(res.status_code, 200)
         return res.json()
 
@@ -271,10 +274,49 @@ class ProfilePhoneAndBirthDateTests(TestCase):
     def test_hr_edit_sets_and_validates_date_of_birth(self):
         import json
         url = f'/employees/{self.emp.id}/edit'
-        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json',
-                               HTTP_ACCEPT='application/json')
+        hr = HR.objects.create(name='Editing HR', email='editing.hr@example.com')
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
+        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json', **auth)
         self.assertEqual(res.status_code, 400)
-        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json',
-                         HTTP_ACCEPT='application/json')
+        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json', **auth)
         self.emp.refresh_from_db()
         self.assertEqual(self.emp.date_of_birth, datetime.date(2001, 7, 9))
+
+
+class AnonymousAccessTests(TestCase):
+    """Nobody signed in must not be treated as an HR admin or reach HR-only data."""
+
+    def setUp(self):
+        self.hr = HR.objects.create(name='Real HR', email='hr@example.com')
+        self.hr.set_password('pw')
+        self.hr.save()
+        self.emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        self.account = EmployeeAccount.objects.create(
+            employee=self.emp, email=self.emp.email, must_change_password=False
+        )
+        self.hr_only = [
+            ('get', '/api/employees-list'),
+            ('get', f'/api/employee/{self.emp.id}'),
+            ('post', f'/employees/{self.emp.id}/edit'),
+            ('post', '/api/settings/master-data'),
+        ]
+
+    def call(self, method, url, token=None):
+        headers = {'HTTP_ACCEPT': 'application/json'}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        if method == 'post':
+            return self.client.post(url, '{}', content_type='application/json', **headers)
+        return self.client.get(url, **headers)
+
+    def test_anonymous_visitors_are_refused_on_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url).status_code, 401, url)
+
+    def test_employees_are_refused_on_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url, f'emp:{self.account.id}').status_code, 403, url)
+
+    def test_hr_can_still_use_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url, f'hr:{self.hr.id}').status_code, 200, url)
