@@ -18,6 +18,12 @@ import {
 } from 'recharts';
 import { api } from '@/lib/api';
 
+// Attendance days follow India time (UTC+5:30, no daylight saving), as on the server.
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const istDayIndex = (ms: number) => Math.floor((ms + IST_OFFSET_MS) / DAY_MS);
+const startOfNextIstDay = (ms: number) => (istDayIndex(ms) + 1) * DAY_MS - IST_OFFSET_MS;
+
 export default function EmployeeDashboardPage() {
   const [mounted, setMounted] = useState(false);
   const [data, setData] = useState<any>(null);
@@ -95,8 +101,12 @@ export default function EmployeeDashboardPage() {
 
       if (!checkInMs || isNaN(checkInMs)) return;
 
+      // A shift never runs past the end of the day it started on (11:59:59 PM), so the
+      // timer stops there instead of carrying into the next day.
+      const shiftEndMs = startOfNextIstDay(checkInMs) - 1000;
+
       const updateTimer = () => {
-        const now = Date.now();
+        const now = Math.min(Date.now(), shiftEndMs);
         const diffMs = Math.max(0, now - checkInMs);
         const diffSecs = Math.floor(diffMs / 1000);
         const hours = Math.floor(diffSecs / 3600);
@@ -117,6 +127,36 @@ export default function EmployeeDashboardPage() {
     todayAttendance?.check_in_timestamp, 
     todayAttendance?.check_in_iso
   ]);
+
+  // New day: at midnight India time, or when the tab wakes up on a later day, drop yesterday's
+  // timer and load the new day's attendance so Check In starts fresh.
+  useEffect(() => {
+    let loadedDay = istDayIndex(Date.now());
+    const rollOver = () => {
+      loadedDay = istDayIndex(Date.now());
+      setLiveDuration('');
+      fetchDashboardData();
+    };
+
+    let timeout: ReturnType<typeof setTimeout>;
+    const scheduleNextMidnight = () => {
+      timeout = setTimeout(() => {
+        rollOver();
+        scheduleNextMidnight();
+      }, startOfNextIstDay(Date.now()) - Date.now() + 1000);
+    };
+    scheduleNextMidnight();
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && istDayIndex(Date.now()) !== loadedDay) rollOver();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   // Show the backend's reason (e.g. "already checked out") and resync the card with the server.
   const showActionError = (err: any, fallback: string) => {
