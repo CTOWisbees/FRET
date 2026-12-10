@@ -2675,14 +2675,13 @@ def profile_view(request):
         elif 'employee_id' in request.session:
             return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
         else:
-            user = HR.objects.first()
+            return unauthorized_response(request)
 
     if isinstance(user, EmployeeAccount) or isinstance(user, Employee):
         return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
 
     if not user:
-        user = HR.objects.first()
-
+        return unauthorized_response(request)
 
     if request.method == 'POST':
         name = request.POST.get('name')
@@ -2740,7 +2739,9 @@ def api_stats(request):
     if isinstance(user, EmployeeAccount):
         return JsonResponse({'is_hr': False, 'role': 'employee', 'redirect': '/employee-dashboard'})
 
-    hr_user = user if isinstance(user, HR) else HR.objects.first()
+    if not isinstance(user, HR):
+        return unauthorized_response(request)
+    hr_user = user
     hr_name = hr_user.name if hr_user else 'HR Admin'
     hr_designation = getattr(hr_user, 'designation', 'HR Manager') if hr_user else 'HR Manager'
 

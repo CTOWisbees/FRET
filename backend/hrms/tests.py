@@ -320,3 +320,22 @@ class AnonymousAccessTests(TestCase):
     def test_hr_can_still_use_hr_only_endpoints(self):
         for method, url in self.hr_only:
             self.assertEqual(self.call(method, url, f'hr:{self.hr.id}').status_code, 200, url)
+
+    def test_anonymous_profile_does_not_show_or_change_the_first_hr(self):
+        res = self.call('get', '/api/profile')
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn('Real HR', res.content.decode())
+        res = self.client.post('/api/profile', {'name': 'Hacked'}, HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 401)
+        self.hr.refresh_from_db()
+        self.assertEqual(self.hr.name, 'Real HR')
+
+    def test_anonymous_stats_do_not_reveal_the_first_hr(self):
+        res = self.call('get', '/api/stats')
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn('Real HR', res.content.decode())
+
+    def test_signed_in_hr_still_gets_own_profile_and_stats(self):
+        token = f'hr:{self.hr.id}'
+        self.assertEqual(self.call('get', '/api/profile', token).status_code, 200)
+        self.assertEqual(self.call('get', '/api/stats', token).status_code, 200)
