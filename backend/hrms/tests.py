@@ -403,6 +403,57 @@ class BlockedByDefaultTests(TestCase):
         self.assertEqual(self.get('/api/employee/me', self.emp_tok).status_code, 200)
 
 
+class InviteOnlyHrTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def register(self, email='new@example.com'):
+        return self.client.post('/api/register', json.dumps({'name': 'New', 'email': email, 'password': 'longenough'}),
+                                content_type='application/json', HTTP_ACCEPT='application/json')
+
+    def test_the_first_admin_can_still_sign_up_but_nobody_after_them(self):
+        self.assertEqual(self.register().status_code, 200)
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        res = self.register('stranger@example.com')
+        self.assertEqual(res.status_code, 403)
+        self.assertIn('closed', res.json()['message'])
+        res = self.client.post('/api/verify-otp', json.dumps({'email': 'stranger@example.com', 'otp': '000000'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(HR.objects.filter(email='stranger@example.com').exists())
+
+    def test_a_signed_in_hr_creates_another_hr_who_can_sign_in(self):
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
+        body = {'name': 'Second HR', 'email': 'Second@Example.com', 'password': 'starting-pass', 'designation': 'HR Lead'}
+        res = self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **auth)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['success'])
+        res = self.client.post('/login', json.dumps({'email': 'second@example.com', 'password': 'starting-pass', 'login_type': 'hr'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertTrue(res.json()['success'])
+
+    def test_creating_an_hr_checks_the_input_and_who_is_asking(self):
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        account = EmployeeAccount.objects.create(employee=emp, email=emp.email, must_change_password=False)
+
+        def create(body, token=None):
+            headers = {'HTTP_ACCEPT': 'application/json'}
+            if token:
+                headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+            return self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **headers)
+
+        good = {'name': 'N', 'email': 'n@example.com', 'password': 'starting-pass'}
+        self.assertEqual(create(good).status_code, 401)
+        self.assertEqual(create(good, f'emp:{account.id}').status_code, 403)
+        hr_token = f'hr:{hr.id}'
+        self.assertEqual(create({**good, 'password': 'short'}, hr_token).status_code, 400)
+        self.assertEqual(create({**good, 'email': 'not-an-email'}, hr_token).status_code, 400)
+        self.assertEqual(create({**good, 'email': 'EXISTING@example.com'}, hr_token).status_code, 400)
+        self.assertEqual(HR.objects.count(), 1)
+
+
 class RateLimitTests(TestCase):
     def setUp(self):
         cache.clear()

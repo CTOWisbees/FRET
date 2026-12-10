@@ -17,6 +17,8 @@ from django.http import HttpResponse, JsonResponse, FileResponse, Http404
 from django.contrib import messages
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q, Count, Sum, F
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
@@ -1163,9 +1165,63 @@ def employee_logout_view(request):
     return redirect('login')
 
 
+def _hr_signup_closed(request):
+    """Public HR sign-up is only open while no HR exists yet (the first admin); after that HR admins are
+    created by a signed-in HR from Settings."""
+    if not HR.objects.exists():
+        return None
+    msg = 'HR sign-up is closed. Ask an HR administrator to create your account.'
+    if request.method == 'POST' or request.headers.get('Accept') == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': msg, 'error': msg}, status=403)
+    messages.error(request, msg)
+    return redirect('login')
+
+
+@csrf_exempt
+@hr_required
+@require_POST
+def api_create_hr(request):
+    """A signed-in HR creates another HR admin with a starting password to hand over."""
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        data = {}
+    name = str(data.get('name', '')).strip()
+    email = str(data.get('email', '')).strip().lower()
+    password = str(data.get('password', ''))
+    designation = str(data.get('designation', '')).strip() or 'HR Manager'
+    phone = str(data.get('phone', '')).strip()
+
+    def refuse(msg):
+        return JsonResponse({'success': False, 'message': msg}, status=400)
+
+    if not name or not email or not password:
+        return refuse('Name, email and password are required.')
+    try:
+        validate_email(email)
+    except ValidationError:
+        return refuse('Enter a valid email address.')
+    if len(password) < 8:
+        return refuse('The starting password must be at least 8 characters.')
+    if HR.objects.filter(email__iexact=email).exists():
+        return refuse('This email address is already registered as an HR administrator.')
+
+    hr = HR(name=name, email=email, designation=designation, phone=phone or None)
+    hr.set_password(password)
+    hr.save()
+    return JsonResponse({
+        'success': True,
+        'message': f'HR admin account created for {email}. Share the starting password with them securely.',
+        'hr': {'id': hr.id, 'name': hr.name, 'email': hr.email, 'designation': hr.designation},
+    })
+
+
 @csrf_exempt
 @rate_limit('register', 5, 900)
 def register_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     if request.method == 'POST':
         is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
         if is_json:
@@ -1252,6 +1308,9 @@ def register_view(request):
 @csrf_exempt
 @rate_limit('resend-otp', 5, 900)
 def resend_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
     if request.method == 'POST':
         if is_json:
@@ -1302,6 +1361,9 @@ def resend_otp_view(request):
 @csrf_exempt
 @rate_limit('otp', 5, 900, failures_only=True)
 def verify_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
     if request.method == 'POST':

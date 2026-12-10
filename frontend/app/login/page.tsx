@@ -243,15 +243,6 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {loginType === 'hr' && (
-            <div className="text-center pt-4 text-sm text-[var(--text-muted)] font-medium">
-              New HR member?{' '}
-              <Link href="/register" className="text-[var(--primary)] font-bold hover:underline">
-                Create an account
-              </Link>
-            </div>
-          )}
-
           {/* Mobile Footer Copyright */}
           <div className="lg:hidden text-center text-xs text-[var(--text-muted)] font-medium pt-2">
             © 2026 FRET Intelligence. All rights reserved.
