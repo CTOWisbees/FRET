@@ -17,6 +17,8 @@ from django.http import HttpResponse, JsonResponse, FileResponse, Http404
 from django.contrib import messages
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q, Count, Sum, F
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
@@ -27,6 +29,7 @@ from hrms.models import (
     EmailConfig, CompanySettings, OfferLetterDraft, Announcement, ResearchReport,
     KRAItem
 )
+from hrms.ratelimit import rate_limit
 from hrms.utils import (
     UPLOAD_DIR, RESEARCH_UPLOAD_DIR, ALLOWED_EXTENSIONS, allowed_file,
     RESEARCH_REPORT_RETENTION_DAYS,
@@ -57,6 +60,25 @@ def login_required_custom(view_func):
         if not getattr(request, 'current_user', None) or not request.current_user.is_authenticated:
             return redirect('login')
         return view_func(request, *args, **kwargs)
+    wrapper.__name__ = view_func.__name__
+    return wrapper
+
+
+def unauthorized_response(request, signed_in=False):
+    """401 when nobody is signed in, 403 when an employee reaches an HR-only endpoint (pages go to login)."""
+    message = 'HR access required.' if signed_in else 'Not signed in.'
+    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': message, 'error': message}, status=403 if signed_in else 401)
+    return redirect('login')
+
+
+def hr_required(view_func):
+    """HR-only endpoint: anonymous visitors and employees are refused."""
+    def wrapper(request, *args, **kwargs):
+        user = getattr(request, 'current_user', None)
+        if isinstance(user, HR) and user.is_authenticated:
+            return view_func(request, *args, **kwargs)
+        return unauthorized_response(request, signed_in=bool(user and getattr(user, 'is_authenticated', False)))
     wrapper.__name__ = view_func.__name__
     return wrapper
 
@@ -123,6 +145,7 @@ def index(request):
 
 
 @csrf_exempt
+@rate_limit('login', 5, 900, failures_only=True)
 def login_view(request):
     if request.method == 'OPTIONS':
         response = HttpResponse(status=200)
@@ -540,6 +563,7 @@ def _send_reset_password_email(recipient_email, user_name, reset_link):
 
 
 @csrf_exempt
+@rate_limit('forgot', 5, 3600)
 def forgot_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -622,6 +646,7 @@ def forgot_password_view(request):
 
 
 @csrf_exempt
+@rate_limit('reset', 5, 900, failures_only=True)
 def reset_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -1140,8 +1165,63 @@ def employee_logout_view(request):
     return redirect('login')
 
 
+def _hr_signup_closed(request):
+    """Public HR sign-up is only open while no HR exists yet (the first admin); after that HR admins are
+    created by a signed-in HR from Settings."""
+    if not HR.objects.exists():
+        return None
+    msg = 'HR sign-up is closed. Ask an HR administrator to create your account.'
+    if request.method == 'POST' or request.headers.get('Accept') == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': msg, 'error': msg}, status=403)
+    messages.error(request, msg)
+    return redirect('login')
+
+
 @csrf_exempt
+@hr_required
+@require_POST
+def api_create_hr(request):
+    """A signed-in HR creates another HR admin with a starting password to hand over."""
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        data = {}
+    name = str(data.get('name', '')).strip()
+    email = str(data.get('email', '')).strip().lower()
+    password = str(data.get('password', ''))
+    designation = str(data.get('designation', '')).strip() or 'HR Manager'
+    phone = str(data.get('phone', '')).strip()
+
+    def refuse(msg):
+        return JsonResponse({'success': False, 'message': msg}, status=400)
+
+    if not name or not email or not password:
+        return refuse('Name, email and password are required.')
+    try:
+        validate_email(email)
+    except ValidationError:
+        return refuse('Enter a valid email address.')
+    if len(password) < 8:
+        return refuse('The starting password must be at least 8 characters.')
+    if HR.objects.filter(email__iexact=email).exists():
+        return refuse('This email address is already registered as an HR administrator.')
+
+    hr = HR(name=name, email=email, designation=designation, phone=phone or None)
+    hr.set_password(password)
+    hr.save()
+    return JsonResponse({
+        'success': True,
+        'message': f'HR admin account created for {email}. Share the starting password with them securely.',
+        'hr': {'id': hr.id, 'name': hr.name, 'email': hr.email, 'designation': hr.designation},
+    })
+
+
+@csrf_exempt
+@rate_limit('register', 5, 900)
 def register_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     if request.method == 'POST':
         is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
         if is_json:
@@ -1226,7 +1306,11 @@ def register_view(request):
 
 
 @csrf_exempt
+@rate_limit('resend-otp', 5, 900)
 def resend_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
     if request.method == 'POST':
         if is_json:
@@ -1275,7 +1359,11 @@ def resend_otp_view(request):
 
 
 @csrf_exempt
+@rate_limit('otp', 5, 900, failures_only=True)
 def verify_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
     if request.method == 'POST':
@@ -1477,6 +1565,7 @@ def employees_view(request):
 
 
 @csrf_exempt
+@hr_required
 def add_employee_view(request):
     if request.method == 'POST':
         try:
@@ -1567,6 +1656,7 @@ def add_employee_view(request):
 
 
 @csrf_exempt
+@hr_required
 def edit_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if request.method == 'POST':
@@ -1661,6 +1751,7 @@ def edit_employee_view(request, emp_id):
 
 
 @csrf_exempt
+@hr_required
 def api_update_employee_remark(request, emp_id):
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed'}, status=405)
@@ -1691,6 +1782,7 @@ def api_update_employee_remark(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def delete_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if emp.status == 'Active':
@@ -1710,6 +1802,7 @@ def delete_employee_view(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def clone_employee_view(request, emp_id):
     """
     Clones an existing employee record to transition them into a new role/appointment (e.g., Intern -> Trainee -> Full-time).
@@ -1884,6 +1977,7 @@ def api_master_data_get(request):
 
 
 @csrf_exempt
+@hr_required
 def api_master_data_save(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
@@ -1985,6 +2079,8 @@ def api_offer_draft_save(request):
 
 
 @csrf_exempt
+@hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_offer(request):
     """Generates offer letter and matching email body using Groq AI for any role."""
     try:
@@ -2030,6 +2126,8 @@ def api_ai_generate_offer(request):
 
 
 @csrf_exempt
+@hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_experience(request):
     """Generates experience certificate content and email body using Groq AI."""
     try:
@@ -2603,6 +2701,7 @@ def save_email_config(request):
 
 
 @csrf_exempt
+@hr_required
 def save_company_settings(request):
     company = CompanySettings.objects.first()
     if not company:
@@ -2654,14 +2753,13 @@ def profile_view(request):
         elif 'employee_id' in request.session:
             return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
         else:
-            user = HR.objects.first()
+            return unauthorized_response(request)
 
     if isinstance(user, EmployeeAccount) or isinstance(user, Employee):
         return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
 
     if not user:
-        user = HR.objects.first()
-
+        return unauthorized_response(request)
 
     if request.method == 'POST':
         name = request.POST.get('name')
@@ -2719,7 +2817,9 @@ def api_stats(request):
     if isinstance(user, EmployeeAccount):
         return JsonResponse({'is_hr': False, 'role': 'employee', 'redirect': '/employee-dashboard'})
 
-    hr_user = user if isinstance(user, HR) else HR.objects.first()
+    if not isinstance(user, HR):
+        return unauthorized_response(request)
+    hr_user = user
     hr_name = hr_user.name if hr_user else 'HR Admin'
     hr_designation = getattr(hr_user, 'designation', 'HR Manager') if hr_user else 'HR Manager'
 
@@ -2824,6 +2924,7 @@ def get_cached_employees():
     return emps
 
 @csrf_exempt
+@hr_required
 def api_employees_list(request):
     emps = get_cached_employees()
     drafts = {d.employee_id: d for d in OfferLetterDraft.objects.filter(employee_id__in=[e.id for e in emps])}
@@ -2860,6 +2961,7 @@ def api_employees_list(request):
 
 
 @csrf_exempt
+@hr_required
 def api_employee(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     return JsonResponse({
@@ -3594,6 +3696,7 @@ def attendance_view(request):
 
 
 @csrf_exempt
+@hr_required
 def attendance_management(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -3662,6 +3765,7 @@ def attendance_management(request):
 
 
 @csrf_exempt
+@hr_required
 def export_attendance(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -4055,6 +4159,9 @@ def update_profile_view(request):
 @csrf_exempt
 def view_id_card(request, emp_id):
     employee = get_object_or_404(Employee, id=emp_id)
+    viewer = getattr(request, 'current_user', None)
+    if isinstance(viewer, EmployeeAccount) and viewer.employee_id != emp_id:
+        return unauthorized_response(request, signed_in=True)
     if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.GET.get('format') == 'json':
         return JsonResponse({
             'employee': {
@@ -4272,6 +4379,7 @@ def get_analyst_coverage(request, symbol):
 
 @csrf_exempt
 @require_POST
+@rate_limit('ai', 20, 3600, by='user')
 def rephrase_text(request):
     try:
         data = json.loads(request.body)
@@ -5104,6 +5212,7 @@ def api_update_employee_role_access(request, emp_id):
 # ─────────────── TENURE & INTERNSHIP NOTIFICATIONS ───────────────
 
 @csrf_exempt
+@hr_required
 def api_tenure_notifications(request):
     """
     Returns employees/interns whose tenure is ending soon (within 30 days)

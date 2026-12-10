@@ -47,7 +47,7 @@ function RoleJdDetail({ roleName, jd, onEdit, compact = false }: { roleName: str
 }
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'company' | 'email' | 'documents' | 'masterData'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'email' | 'documents' | 'masterData' | 'hrAdmins'>('company');
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Company State
@@ -97,6 +97,14 @@ export default function SettingsPage() {
   // Status & Loading
   const [loading, setLoading] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
+
+  // HR Admins tab: a signed-in HR creates another HR admin (public sign-up is closed).
+  const [hrName, setHrName] = useState('');
+  const [hrEmail, setHrEmail] = useState('');
+  const [hrDesignation, setHrDesignation] = useState('HR Manager');
+  const [hrPassword, setHrPassword] = useState('');
+  const [creatingHr, setCreatingHr] = useState(false);
+  const [hrError, setHrError] = useState('');
 
   const fetchMasterData = async () => {
     try {
@@ -322,6 +330,24 @@ export default function SettingsPage() {
     await saveMasterDataPayload({ durations: newDurs });
   };
 
+  const handleCreateHr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHrError('');
+    setCreatingHr(true);
+    try {
+      const res = await api.post('/api/hr/create', {
+        name: hrName, email: hrEmail, designation: hrDesignation, password: hrPassword,
+      });
+      setSaveSuccessMsg(res.data?.message || 'HR admin account created.');
+      setTimeout(() => setSaveSuccessMsg(''), 6000);
+      setHrName(''); setHrEmail(''); setHrDesignation('HR Manager'); setHrPassword('');
+    } catch (err: any) {
+      setHrError(err.response?.data?.message || 'Could not create the HR admin. Please try again.');
+    } finally {
+      setCreatingHr(false);
+    }
+  };
+
   const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -479,6 +505,18 @@ export default function SettingsPage() {
             >
               <span className="text-sm">👥</span>
               <span>Roles, Depts & Durations</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('hrAdmins')}
+              className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                activeTab === 'hrAdmins'
+                  ? 'bg-[var(--toggle-active)] text-[var(--text)] shadow-sm'
+                  : 'text-[var(--text3)] hover:text-[var(--text)]'
+              }`}
+            >
+              <span className="text-sm">🔑</span>
+              <span>HR Admins</span>
             </button>
           </div>
 
@@ -1262,6 +1300,43 @@ export default function SettingsPage() {
                 </form>
               </div>
             </div>
+          )}
+
+          {/* ────────── 5. HR ADMINS TAB ────────── */}
+          {activeTab === 'hrAdmins' && (
+            <form onSubmit={handleCreateHr} className="stat-card p-6 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm max-w-xl">
+              <div className="font-bold text-sm text-[var(--text)] border-b border-[var(--border)] pb-3">
+                Add an HR admin
+              </div>
+              <p className="text-xs text-[var(--text3)]">
+                HR admins can no longer sign themselves up. Create the account here, then share the starting password with them securely and ask them to change it after signing in.
+              </p>
+              <div>
+                <label htmlFor="hr-name" className="block text-xs font-semibold text-[var(--text3)] mb-1">Full name</label>
+                <input id="hr-name" type="text" value={hrName} onChange={(e) => setHrName(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              <div>
+                <label htmlFor="hr-email" className="block text-xs font-semibold text-[var(--text3)] mb-1">Work email</label>
+                <input id="hr-email" type="email" value={hrEmail} onChange={(e) => setHrEmail(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              <div>
+                <label htmlFor="hr-designation" className="block text-xs font-semibold text-[var(--text3)] mb-1">Designation</label>
+                <input id="hr-designation" type="text" value={hrDesignation} onChange={(e) => setHrDesignation(e.target.value)} className="form-control text-sm w-full" />
+              </div>
+              <div>
+                <label htmlFor="hr-password" className="block text-xs font-semibold text-[var(--text3)] mb-1">Starting password (at least 8 characters)</label>
+                <input id="hr-password" type="password" autoComplete="new-password" minLength={8} value={hrPassword} onChange={(e) => setHrPassword(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              {hrError && (
+                <p role="alert" className="text-xs font-semibold text-red-700 [[data-theme=dark]_&]:text-red-300">{hrError}</p>
+              )}
+              <div className="flex justify-end">
+                <button type="submit" disabled={creatingHr} className="btn btn-primary font-bold">
+                  <Save className="w-4 h-4" />
+                  <span>{creatingHr ? 'Creating…' : 'Create HR admin'}</span>
+                </button>
+              </div>
+            </form>
           )}
 
         </main>

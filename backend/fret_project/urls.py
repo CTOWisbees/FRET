@@ -79,6 +79,7 @@ urlpatterns = [
 
     # Stats, Notifications & Files
     path('api/stats', views.api_stats, name='api_stats'),
+    path('api/hr/create', views.api_create_hr, name='api_create_hr'),
     path('api/notifications/tenure', views.api_tenure_notifications, name='api_tenure_notifications'),
     path('notifications/tenure', views.api_tenure_notifications),
     path('api/employee/<int:emp_id>', views.api_employee, name='api_employee'),

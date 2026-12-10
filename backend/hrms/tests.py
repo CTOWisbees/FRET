@@ -1,9 +1,11 @@
 import datetime
+import json
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
-from hrms.models import Attendance, Employee, EmployeeAccount
+from hrms.models import HR, Attendance, Employee, EmployeeAccount
 
 
 class CheckinCheckoutTests(TestCase):
@@ -143,13 +145,16 @@ class AssumeEndOfDayMigrationTests(TestCase):
 class RoleJobDescriptionTests(TestCase):
     IT = 'IT Intern – Web & Automation Developer'
 
+    def setUp(self):
+        self.hr = HR.objects.create(name='Settings HR', email='settings.hr@example.com')
+
     def get(self):
-        return self.client.get('/api/master-data').json()
+        return self.client.get('/api/master-data', HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}').json()
 
     def save(self, payload):
         import json
         res = self.client.post('/api/settings/master-data', json.dumps(payload),
-                               content_type='application/json')
+                               content_type='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}')
         self.assertEqual(res.status_code, 200)
         return res.json()
 
@@ -271,10 +276,218 @@ class ProfilePhoneAndBirthDateTests(TestCase):
     def test_hr_edit_sets_and_validates_date_of_birth(self):
         import json
         url = f'/employees/{self.emp.id}/edit'
-        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json',
-                               HTTP_ACCEPT='application/json')
+        hr = HR.objects.create(name='Editing HR', email='editing.hr@example.com')
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
+        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json', **auth)
         self.assertEqual(res.status_code, 400)
-        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json',
-                         HTTP_ACCEPT='application/json')
+        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json', **auth)
         self.emp.refresh_from_db()
         self.assertEqual(self.emp.date_of_birth, datetime.date(2001, 7, 9))
+
+
+class AnonymousAccessTests(TestCase):
+    """Nobody signed in must not be treated as an HR admin or reach HR-only data."""
+
+    def setUp(self):
+        self.hr = HR.objects.create(name='Real HR', email='hr@example.com')
+        self.hr.set_password('pw')
+        self.hr.save()
+        self.emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        self.account = EmployeeAccount.objects.create(
+            employee=self.emp, email=self.emp.email, must_change_password=False
+        )
+        self.hr_only = [
+            ('get', '/api/employees-list'),
+            ('get', f'/api/employee/{self.emp.id}'),
+            ('post', f'/employees/{self.emp.id}/edit'),
+            ('post', '/api/settings/master-data'),
+        ]
+
+    def call(self, method, url, token=None):
+        headers = {'HTTP_ACCEPT': 'application/json'}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        if method == 'post':
+            return self.client.post(url, '{}', content_type='application/json', **headers)
+        return self.client.get(url, **headers)
+
+    def test_anonymous_visitors_are_refused_on_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url).status_code, 401, url)
+
+    def test_employees_are_refused_on_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url, f'emp:{self.account.id}').status_code, 403, url)
+
+    def test_hr_can_still_use_hr_only_endpoints(self):
+        for method, url in self.hr_only:
+            self.assertEqual(self.call(method, url, f'hr:{self.hr.id}').status_code, 200, url)
+
+    def test_anonymous_profile_does_not_show_or_change_the_first_hr(self):
+        res = self.call('get', '/api/profile')
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn('Real HR', res.content.decode())
+        res = self.client.post('/api/profile', {'name': 'Hacked'}, HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 401)
+        self.hr.refresh_from_db()
+        self.assertEqual(self.hr.name, 'Real HR')
+
+    def test_anonymous_stats_do_not_reveal_the_first_hr(self):
+        res = self.call('get', '/api/stats')
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn('Real HR', res.content.decode())
+
+    def test_signed_in_hr_still_gets_own_profile_and_stats(self):
+        token = f'hr:{self.hr.id}'
+        self.assertEqual(self.call('get', '/api/profile', token).status_code, 200)
+        self.assertEqual(self.call('get', '/api/stats', token).status_code, 200)
+
+
+class BlockedByDefaultTests(TestCase):
+    """Visitors who are not signed in only reach the short public list."""
+
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='Real HR', email='hr@example.com')
+        self.hr.set_password('pw'); self.hr.save()
+        self.emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        self.other = Employee.objects.create(name='Other', email='other@example.com')
+        self.account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+        self.hr_tok, self.emp_tok = f'hr:{self.hr.id}', f'emp:{self.account.id}'
+
+    def get(self, url, token=None, **extra):
+        headers = {'HTTP_ACCEPT': 'application/json', **extra}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        return self.client.get(url, **headers)
+
+    def post(self, url, body=None, token=None):
+        headers = {'HTTP_ACCEPT': 'application/json'}
+        if token:
+            headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+        return self.client.post(url, json.dumps(body or {}), content_type='application/json', **headers)
+
+    def test_visitors_with_no_login_are_refused_on_every_route_that_used_to_answer(self):
+        for url in ['/api/attendance-management', '/attendance/export', f'/employee/{self.emp.id}/id-card',
+                    '/api/master-data', '/api/nda/template', '/api/notifications/tenure', '/api/kra',
+                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info']:
+            self.assertEqual(self.get(url).status_code, 401, url)
+        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete']:
+            self.assertEqual(self.post(url).status_code, 401, url)
+
+    def test_pages_send_a_visitor_to_login(self):
+        res = self.client.get('/employees/add')
+        self.assertEqual((res.status_code, res['Location']), (302, '/login'))
+
+    def test_the_public_list_still_answers_visitors(self):
+        self.assertEqual(self.client.get('/login').status_code, 200)
+        self.assertEqual(self.client.get('/forgot-password').status_code, 200)
+        self.assertNotEqual(self.client.get(f'/employee/{self.emp.id}/avatar').status_code, 401)
+
+    def test_employees_are_refused_on_hr_actions_and_hr_gets_through(self):
+        for method, url in [('get', '/api/attendance-management'), ('get', '/attendance/export'),
+                            ('post', '/api/employees/1/clone'), ('post', '/api/employee/1/remark'),
+                            ('post', '/settings/company'), ('post', '/employees/99/delete'),
+                            ('get', '/api/ai/generate-offer'), ('get', '/api/notifications/tenure')]:
+            call = self.get if method == 'get' else self.post
+            self.assertEqual(call(url, token=self.emp_tok).status_code, 403, url)
+            self.assertNotIn(call(url, token=self.hr_tok).status_code, (401, 403), url)
+
+    def test_an_employee_opens_only_their_own_id_card(self):
+        self.assertEqual(self.get(f'/employee/{self.emp.id}/id-card', self.emp_tok).status_code, 200)
+        self.assertEqual(self.get(f'/employee/{self.other.id}/id-card', self.emp_tok).status_code, 403)
+        self.assertEqual(self.get(f'/employee/{self.other.id}/id-card', self.hr_tok).status_code, 200)
+
+    def test_the_login_check_still_lets_the_signed_in_through(self):
+        self.assertEqual(self.get('/api/master-data', self.emp_tok).status_code, 200)
+        self.assertEqual(self.get('/api/employee/me', self.emp_tok).status_code, 200)
+
+
+class InviteOnlyHrTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def register(self, email='new@example.com'):
+        return self.client.post('/api/register', json.dumps({'name': 'New', 'email': email, 'password': 'longenough'}),
+                                content_type='application/json', HTTP_ACCEPT='application/json')
+
+    def test_the_first_admin_can_still_sign_up_but_nobody_after_them(self):
+        self.assertEqual(self.register().status_code, 200)
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        res = self.register('stranger@example.com')
+        self.assertEqual(res.status_code, 403)
+        self.assertIn('closed', res.json()['message'])
+        res = self.client.post('/api/verify-otp', json.dumps({'email': 'stranger@example.com', 'otp': '000000'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(HR.objects.filter(email='stranger@example.com').exists())
+
+    def test_a_signed_in_hr_creates_another_hr_who_can_sign_in(self):
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
+        body = {'name': 'Second HR', 'email': 'Second@Example.com', 'password': 'starting-pass', 'designation': 'HR Lead'}
+        res = self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **auth)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['success'])
+        res = self.client.post('/login', json.dumps({'email': 'second@example.com', 'password': 'starting-pass', 'login_type': 'hr'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertTrue(res.json()['success'])
+
+    def test_creating_an_hr_checks_the_input_and_who_is_asking(self):
+        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        emp = Employee.objects.create(name='Staff', email='staff@example.com')
+        account = EmployeeAccount.objects.create(employee=emp, email=emp.email, must_change_password=False)
+
+        def create(body, token=None):
+            headers = {'HTTP_ACCEPT': 'application/json'}
+            if token:
+                headers['HTTP_AUTHORIZATION'] = f'Bearer {token}'
+            return self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **headers)
+
+        good = {'name': 'N', 'email': 'n@example.com', 'password': 'starting-pass'}
+        self.assertEqual(create(good).status_code, 401)
+        self.assertEqual(create(good, f'emp:{account.id}').status_code, 403)
+        hr_token = f'hr:{hr.id}'
+        self.assertEqual(create({**good, 'password': 'short'}, hr_token).status_code, 400)
+        self.assertEqual(create({**good, 'email': 'not-an-email'}, hr_token).status_code, 400)
+        self.assertEqual(create({**good, 'email': 'EXISTING@example.com'}, hr_token).status_code, 400)
+        self.assertEqual(HR.objects.count(), 1)
+
+
+class RateLimitTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='HR', email='hr@example.com')
+        self.hr.set_password('right-pass'); self.hr.save()
+
+    def login(self, password, email='hr@example.com'):
+        return self.client.post('/login', json.dumps({'email': email, 'password': password, 'login_type': 'hr'}),
+                                content_type='application/json', HTTP_ACCEPT='application/json')
+
+    def test_five_wrong_passwords_lock_that_email_for_a_while(self):
+        for _ in range(5):
+            self.assertEqual(self.login('wrong').status_code, 400)
+        res = self.login('right-pass')
+        self.assertEqual(res.status_code, 429)
+        self.assertIn('Too many attempts', res.json()['message'])
+        self.assertEqual(res['Retry-After'], '900')
+
+    def test_correct_sign_ins_are_never_held_back_and_other_emails_are_unaffected(self):
+        for _ in range(8):
+            self.assertEqual(self.login('right-pass').status_code, 200)
+        for _ in range(5):
+            self.login('wrong', 'someone-else@example.com')
+        self.assertEqual(self.login('right-pass').status_code, 200)
+
+    def test_ai_endpoints_allow_twenty_calls_an_hour_per_user(self):
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{self.hr.id}'}
+        codes = [self.client.get('/api/ai/generate-offer', **auth).status_code for _ in range(21)]
+        self.assertNotIn(429, codes[:20])
+        self.assertEqual(codes[20], 429)
+
+    def test_a_flood_of_requests_from_one_user_is_stopped(self):
+        from unittest import mock
+        auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{self.hr.id}'}
+        with mock.patch('hrms.middleware.REQUESTS_PER_MINUTE', 3):
+            codes = [self.client.get('/api/master-data', **auth).status_code for _ in range(4)]
+        self.assertEqual(codes, [200, 200, 200, 429])
