@@ -820,3 +820,12 @@ select.form-control { cursor: pointer; }
   transform-origin: 70% 70%;
   animation: wave-hand 2s ease-in-out infinite;
 }
+/* Settings → Roles: the job description fades in as a different role is selected, so the swap reads as a change, not a flicker. */
+@keyframes role-jd-swap {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.role-jd-swap { animation: role-jd-swap 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .role-jd-swap { animation: none; }
+}

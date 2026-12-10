@@ -1,0 +1,280 @@
+import datetime
+
+from django.test import TestCase
+from django.utils import timezone
+
+from hrms.models import Attendance, Employee, EmployeeAccount
+
+
+class CheckinCheckoutTests(TestCase):
+    """Employee check-in / check-out, called the way the Next.js frontend calls it."""
+
+    def setUp(self):
+        # An employee with no login account takes employee id 1, so the logged-in
+        # employee ends up with account id 1 but employee id 2, as happens in production.
+        self.other = Employee.objects.create(name='No Account', email='other@example.com')
+        self.emp = Employee.objects.create(name='Logged In', email='me@example.com')
+        self.account = EmployeeAccount.objects.create(
+            employee=self.emp, email=self.emp.email, must_change_password=False
+        )
+        self.assertNotEqual(self.account.id, self.emp.id)
+
+    def post(self, action):
+        token = f'emp:{self.account.id}'
+        # Same headers frontend/lib/api.ts sends after an employee logs in.
+        return self.client.post(
+            f'/attendance/{action}',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+            HTTP_X_USER_AUTH=token,
+            HTTP_X_EMPLOYEE_ID=str(self.account.id),
+        )
+
+    def today(self):
+        return timezone.localtime(timezone.now()).date()
+
+    def test_checkin_records_attendance_for_the_logged_in_employee(self):
+        res = self.post('checkin')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(Attendance.objects.filter(employee=self.emp, date=self.today()).exists())
+        self.assertFalse(Attendance.objects.filter(employee=self.other).exists())
+
+    def test_checkout_without_checkin_is_rejected_and_creates_nothing(self):
+        res = self.post('checkout')
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json()['success'])
+        self.assertFalse(Attendance.objects.exists())
+
+    def test_second_checkout_does_not_overwrite_the_first(self):
+        self.post('checkin')
+        self.post('checkout')
+        first = Attendance.objects.get(employee=self.emp).check_out
+        res = self.post('checkout')
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Attendance.objects.get(employee=self.emp).check_out, first)
+
+    def test_checkin_after_finished_shift_is_rejected(self):
+        self.post('checkin')
+        self.post('checkout')
+        res = self.post('checkin')
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json()['success'])
+
+    def dashboard_today(self):
+        token = f'emp:{self.account.id}'
+        res = self.client.get(
+            '/api/employee-dashboard',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        self.assertEqual(res.status_code, 200)
+        return res.json()['today_attendance']
+
+    def test_checkin_assumes_end_of_day_checkout_but_shows_active(self):
+        self.post('checkin')
+        rec = Attendance.objects.get(employee=self.emp)
+        eod = timezone.localtime(rec.check_out)
+        self.assertTrue(rec.auto_checked_out)
+        self.assertEqual((eod.date(), eod.hour, eod.minute), (self.today(), 23, 59))
+        today = self.dashboard_today()
+        self.assertTrue(today['is_checked_in'])
+        self.assertFalse(today['is_checked_out'])
+        self.assertIsNone(today['check_out'])
+
+    def test_manual_checkout_replaces_assumed_time(self):
+        self.post('checkin')
+        res = self.post('checkout')
+        self.assertEqual(res.status_code, 200)
+        rec = Attendance.objects.get(employee=self.emp)
+        self.assertFalse(rec.auto_checked_out)
+        self.assertLess(rec.check_out, timezone.now() + datetime.timedelta(seconds=5))
+        self.assertTrue(self.dashboard_today()['is_checked_out'])
+
+    def test_yesterdays_unclosed_shift_shows_auto_checkout_at_1159(self):
+        from hrms.utils import end_of_day
+        yesterday = self.today() - datetime.timedelta(days=1)
+        Attendance.objects.create(
+            employee=self.emp, date=yesterday,
+            check_in=end_of_day(yesterday) - datetime.timedelta(hours=10),
+            check_out=end_of_day(yesterday), auto_checked_out=True,
+        )
+        token = f'emp:{self.account.id}'
+        res = self.client.get('/attendance', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer {token}')
+        row = res.json()['records'][0]
+        self.assertEqual(row['check_out'], '11:59 PM')
+        self.assertTrue(row['auto_checked_out'])
+        self.assertNotEqual(row['worked_duration'], 'In Progress')
+
+    def test_repeat_checkin_while_active_keeps_original_time(self):
+        self.post('checkin')
+        first = Attendance.objects.get(employee=self.emp).check_in
+        res = self.post('checkin')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(Attendance.objects.get(employee=self.emp).check_in, first)
+        self.assertEqual(Attendance.objects.filter(employee=self.emp).count(), 1)
+
+
+class AssumeEndOfDayMigrationTests(TestCase):
+    def test_open_shifts_get_2359_of_their_own_date(self):
+        import importlib
+        from django.apps import apps
+        mig = importlib.import_module('hrms.migrations.0009_attendance_auto_checked_out')
+        emp = Employee.objects.create(name='Old Open Shift')
+        day = datetime.date(2026, 11, 20)
+        open_rec = Attendance.objects.create(
+            employee=emp, date=day,
+            check_in=timezone.make_aware(datetime.datetime(2026, 11, 20, 10, 0)),
+        )
+        closed_at = timezone.make_aware(datetime.datetime(2026, 11, 21, 18, 0))
+        closed = Attendance.objects.create(
+            employee=emp, date=datetime.date(2026, 11, 21),
+            check_in=timezone.make_aware(datetime.datetime(2026, 11, 21, 10, 0)), check_out=closed_at,
+        )
+        mig.assume_end_of_day_for_open_shifts(apps, None)
+        open_rec.refresh_from_db(); closed.refresh_from_db()
+        out = timezone.localtime(open_rec.check_out)
+        self.assertEqual((out.date(), out.hour, out.minute), (day, 23, 59))
+        self.assertTrue(open_rec.auto_checked_out)
+        self.assertEqual(closed.check_out, closed_at)
+        self.assertFalse(closed.auto_checked_out)
+
+
+class RoleJobDescriptionTests(TestCase):
+    IT = 'IT Intern – Web & Automation Developer'
+
+    def get(self):
+        return self.client.get('/api/master-data').json()
+
+    def save(self, payload):
+        import json
+        res = self.client.post('/api/settings/master-data', json.dumps(payload),
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        return res.json()
+
+    def test_roles_with_an_offer_letter_jd_start_with_a_brief_reworded_version(self):
+        from pdf_generator import ROLE_DATA
+        details = self.get()['role_details']
+        for role, letter in ROLE_DATA.items():
+            jd = details[role]
+            self.assertTrue(jd['intro'], role)
+            self.assertLessEqual(len(jd['intro']), 90, role)
+            self.assertTrue(jd['responsibilities'], role)
+            self.assertLessEqual(len(jd['responsibilities']), len(letter['responsibilities']), role)
+            for item in jd['responsibilities']:
+                self.assertLessEqual(len(item.split()), 6, (role, item))
+                self.assertNotIn(item, letter['responsibilities'], (role, item))
+        self.assertNotEqual(details[self.IT]['intro'], ROLE_DATA[self.IT]['intro'])
+
+    def test_roles_without_an_offer_letter_jd_start_empty(self):
+        from pdf_generator import ROLE_DATA
+        details = self.get()['role_details']
+        for role in details:
+            if role not in ROLE_DATA:
+                self.assertEqual(details[role], {'intro': '', 'responsibilities': []}, role)
+
+    def test_unknown_role_starts_empty(self):
+        roles = self.get()['roles'] + ['Office Manager']
+        data = self.save({'roles': roles})
+        self.assertEqual(data['role_details']['Office Manager'], {'intro': '', 'responsibilities': []})
+
+    def test_saved_jd_is_returned_and_blank_bullets_dropped(self):
+        roles = self.get()['roles']
+        data = self.save({'roles': roles, 'role_details': {
+            'Software Engineer': {'intro': ' Builds things. ', 'responsibilities': ['Write code', '  ', 'Review PRs']},
+        }})
+        self.assertEqual(data['role_details']['Software Engineer'],
+                         {'intro': 'Builds things.', 'responsibilities': ['Write code', 'Review PRs']})
+
+    def test_rename_keeps_jd_and_delete_drops_it(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
+        renamed = ['Head of Marketing' if r == 'Marketing Lead' else r for r in roles]
+        data = self.save({'roles': renamed, 'role_details': {'Head of Marketing': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
+        self.assertEqual(data['role_details']['Head of Marketing']['intro'], 'Leads marketing.')
+        self.assertNotIn('Marketing Lead', data['role_details'])
+        kept = [r for r in renamed if r != 'Head of Marketing']
+        data = self.save({'roles': kept, 'role_details': {'Head of Marketing': {'intro': 'x', 'responsibilities': []}}})
+        self.assertNotIn('Head of Marketing', data['role_details'])
+
+    def test_saving_roles_only_does_not_wipe_jds(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
+        data = self.save({'departments': ['Engineering']})
+        self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
+
+    def test_saving_one_role_jd_keeps_other_saved_jds(self):
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
+        data = self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': []}}})
+        self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
+        self.assertEqual(data['role_details']['Marketing Lead']['intro'], 'Leads marketing.')
+
+
+class PhoneAndBirthDateRuleTests(TestCase):
+    def test_indian_mobile_numbers_are_normalised_to_10_digits(self):
+        from hrms.utils import normalize_indian_phone as n
+        for raw in ['9876543210', '+91 98765 43210', '919876543210', '09876543210', '98765-43210']:
+            self.assertEqual(n(raw), '9876543210', raw)
+        for raw in ['', '12345', '5876543210', '98765432101', '+1 415 555 0100', 'abcdefghij']:
+            self.assertIsNone(n(raw), raw)
+
+    def test_date_of_birth_must_be_real_past_and_at_least_18(self):
+        from hrms.utils import parse_date_of_birth as p
+        today = datetime.date(2026, 12, 5)
+        self.assertEqual(p('2003-03-12', today), (datetime.date(2003, 3, 12), None))
+        self.assertEqual(p('2008-12-05', today)[0], datetime.date(2008, 12, 5))  # turns 18 today
+        for raw in ['2008-12-06', '2023-01-01', '2027-01-01', '2003-02-30', 'hello', '1900-01-01']:
+            dob, err = p(raw, today)
+            self.assertIsNone(dob, raw)
+            self.assertTrue(err, raw)
+
+
+class ProfilePhoneAndBirthDateTests(TestCase):
+    def setUp(self):
+        Employee.objects.create(name='Spacer')  # makes account id differ from employee id
+        self.emp = Employee.objects.create(name='Me', email='me@example.com', phone='9000000000')
+        self.account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+
+    def update(self, body):
+        import json
+        token = f'emp:{self.account.id}'
+        return self.client.post('/profile/update', json.dumps(body), content_type='application/json',
+                                HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer {token}')
+
+    def test_employee_saves_phone_and_date_of_birth(self):
+        res = self.update({'phone': '+91 98765 43210', 'date_of_birth': '2003-03-12'})
+        self.assertEqual(res.status_code, 200)
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.phone, '9876543210')
+        self.assertEqual(self.emp.date_of_birth, datetime.date(2003, 3, 12))
+        self.assertEqual(res.json()['date_of_birth'], '2003-03-12')
+
+    def test_invalid_input_saves_nothing(self):
+        for body in [{'phone': '12345', 'date_of_birth': '2003-03-12'},
+                     {'phone': '9876543210', 'date_of_birth': '2020-01-01'}]:
+            res = self.update(body)
+            self.assertEqual(res.status_code, 400, body)
+            self.assertFalse(res.json()['success'])
+            self.emp.refresh_from_db()
+            self.assertEqual(self.emp.phone, '9000000000')
+            self.assertIsNone(self.emp.date_of_birth)
+
+    def test_blood_group_update_alone_still_works(self):
+        res = self.update({'blood_group': 'O+'})
+        self.assertEqual(res.status_code, 200)
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.blood_group, 'O+')
+        self.assertEqual(self.emp.phone, '9000000000')
+
+    def test_hr_edit_sets_and_validates_date_of_birth(self):
+        import json
+        url = f'/employees/{self.emp.id}/edit'
+        res = self.client.post(url, json.dumps({'date_of_birth': '2015-01-01'}), content_type='application/json',
+                               HTTP_ACCEPT='application/json')
+        self.assertEqual(res.status_code, 400)
+        self.client.post(url, json.dumps({'date_of_birth': '2001-07-09'}), content_type='application/json',
+                         HTTP_ACCEPT='application/json')
+        self.emp.refresh_from_db()
+        self.assertEqual(self.emp.date_of_birth, datetime.date(2001, 7, 9))
