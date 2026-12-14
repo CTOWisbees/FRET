@@ -731,6 +731,8 @@ def _yahoo_fundamentals_timeseries(yahoo_symbol, metric_types):
 # On check-in the shift's check_out is pre-set to 23:59:59 local time with
 # Attendance.auto_checked_out=True. Until that moment the shift is still active,
 # so callers must read check_out through these helpers, never directly.
+# If the employee never checks out, that 23:59 stays hidden: the row shows no checkout
+# and the next day starts at Check In.
 
 def end_of_day(day):
     """23:59:59 on `day` in the project's local time zone (Asia/Kolkata), timezone-aware."""
@@ -747,8 +749,12 @@ def is_shift_active(record, now=None):
 
 
 def effective_check_out(record, now=None):
-    """The checkout time to show and use in maths; None while the shift is still active."""
-    if not record or is_shift_active(record, now):
+    """The real checkout time to show and use in maths.
+
+    None while the shift is active, and None when the employee never checked out:
+    the stored 23:59 is only a placeholder and is never shown.
+    """
+    if not record or not record.check_out or record.auto_checked_out:
         return None
     return record.check_out
 

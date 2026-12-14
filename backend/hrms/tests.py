@@ -90,7 +90,7 @@ class CheckinCheckoutTests(TestCase):
         self.assertLess(rec.check_out, timezone.now() + datetime.timedelta(seconds=5))
         self.assertTrue(self.dashboard_today()['is_checked_out'])
 
-    def test_yesterdays_unclosed_shift_shows_auto_checkout_at_1159(self):
+    def test_missed_checkout_shows_nothing_and_next_day_starts_at_check_in(self):
         from hrms.utils import end_of_day
         yesterday = self.today() - datetime.timedelta(days=1)
         Attendance.objects.create(
@@ -102,9 +102,12 @@ class CheckinCheckoutTests(TestCase):
         res = self.client.get('/attendance', HTTP_ACCEPT='application/json',
                               HTTP_AUTHORIZATION=f'Bearer {token}')
         row = res.json()['records'][0]
-        self.assertEqual(row['check_out'], '11:59 PM')
-        self.assertTrue(row['auto_checked_out'])
-        self.assertNotEqual(row['worked_duration'], 'In Progress')
+        self.assertEqual(row['check_out'], '--:--')
+        self.assertFalse(row['auto_checked_out'])
+        self.assertEqual(row['worked_duration'], '--')
+        # Today the employee is back at the Check In state and can check in normally.
+        self.assertFalse(self.dashboard_today()['is_checked_in'])
+        self.assertTrue(self.post('checkin').json()['success'])
 
     def test_repeat_checkin_while_active_keeps_original_time(self):
         self.post('checkin')

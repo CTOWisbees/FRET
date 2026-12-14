@@ -3554,7 +3554,7 @@ def attendance_view(request):
                 h = diff_s // 3600
                 m = (diff_s % 3600) // 60
                 dur_str = f"{h}h {m}m" if h > 0 else f"{m}m"
-            elif r.check_in:
+            elif r.check_in and is_shift_active(r):
                 dur_str = "In Progress"
 
             records_list.append({
@@ -3694,8 +3694,7 @@ def export_attendance(request):
             "Designation": emp.designation if emp else "",
             "Check In": format_local_time(record.check_in) or "--",
             "Check Out": (
-                (format_local_time(effective_check_out(record)) + (" (Auto)" if record.auto_checked_out else ""))
-                if effective_check_out(record) else "--"
+                format_local_time(effective_check_out(record)) if effective_check_out(record) else "--"
             ),
             "Status": record.status or "Present"
         })
