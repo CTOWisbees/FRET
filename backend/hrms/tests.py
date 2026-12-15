@@ -619,3 +619,14 @@ class ProductionFixesTests(TestCase):
         mocked_mail.assert_called_once()
         new_hr = HR.objects.get(email='newhr@example.com')
         self.assertTrue(new_hr.check_password('TempPassword123'))
+
+    def test_hr_can_delete_active_employee_with_relations(self):
+        emp = Employee.objects.create(name='To Delete', email='todelete@example.com', status='Active')
+        EmployeeAccount.objects.create(employee=emp, email=emp.email)
+        res = self.client.post(
+            f'/employees/{emp.id}/delete',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}',
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(Employee.objects.filter(id=emp.id).exists())

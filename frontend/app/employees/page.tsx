@@ -160,19 +160,15 @@ export default function EmployeesPage() {
 
   const doDelete = async () => {
     if (!selectedEmp) return;
-    if (selectedEmp.status === 'Active') {
-      alert('Cannot delete an active employee. Change status to Inactive first!');
-      setShowDeleteModal(false);
-      return;
-    }
 
     try {
       await api.post(`/employees/${selectedEmp.id}/delete`);
-      alert('Employee deleted successfully');
+      setEmployees((prev) => prev.filter((e) => e.id !== selectedEmp.id));
       setShowDeleteModal(false);
+      alert('Employee deleted successfully');
       fetchEmployees();
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Delete failed');
+      alert(err.response?.data?.message || err.response?.data?.error || 'Delete failed');
     }
   };
 
@@ -1273,7 +1269,7 @@ export default function EmployeesPage() {
                 <button 
                   className="btn btn-danger" 
                   id="confirmDeleteBtn" 
-                  disabled={confirmInput !== 'CONFIRM'} 
+                  disabled={confirmInput.trim().toUpperCase() !== 'CONFIRM'} 
                   onClick={doDelete}
                 >
                   Delete

@@ -1881,19 +1881,20 @@ def api_update_employee_remark(request, emp_id):
 @require_POST
 @hr_required
 def delete_employee_view(request, emp_id):
+    from django.db import transaction
+    from hrms.models import KRAItem
     emp = get_object_or_404(Employee, id=emp_id)
-    if emp.status == 'Active':
-        return JsonResponse({
-            'success': False,
-            'message': 'Cannot delete an active employee. Change status to Inactive first!'
-        }, status=400)
 
-    Attendance.objects.filter(employee_id=emp.id).delete()
-    LeaveRequest.objects.filter(employee_id=emp.id).delete()
-    EmployeeAccount.objects.filter(employee_id=emp.id).delete()
-    emp.delete()
+    with transaction.atomic():
+        Employee.objects.filter(reporting_manager_id=emp.id).update(reporting_manager=None)
+        OfferLetterDraft.objects.filter(employee_id=emp.id).delete()
+        KRAItem.objects.filter(employee_id=emp.id).delete()
+        Attendance.objects.filter(employee_id=emp.id).delete()
+        LeaveRequest.objects.filter(employee_id=emp.id).delete()
+        EmployeeAccount.objects.filter(employee_id=emp.id).delete()
+        emp.delete()
+
     invalidate_employees_cache()
-
     return JsonResponse({'success': True, 'message': 'Employee deleted successfully!'})
 
 
