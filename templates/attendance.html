@@ -108,8 +108,8 @@
 
                 <td>
 
-                    {% if record.check_out %}
-                        {{ record.check_out.strftime('%I:%M %p') }}
+                    {% if effective_check_out(record) %}
+                        {{ effective_check_out(record)|local_hm }}{% if record.auto_checked_out %} (Auto){% endif %}
                     {% else %}
                         --
                     {% endif %}

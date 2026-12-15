@@ -6,6 +6,7 @@ import Header from '@/components/Header';
 import { Calendar, Clock, CheckCircle, CalendarCheck, XCircle, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
+import AutoCheckoutTag from '@/components/AutoCheckoutTag';
 
 export default function AttendancePage() {
   const [data, setData] = useState<any>(null);
@@ -122,7 +123,7 @@ export default function AttendancePage() {
                       <tr key={r.id} className="hover:bg-[var(--hover)] transition">
                         <td className="py-4 px-4 font-semibold font-mono text-xs text-[var(--text)]">{r.date}</td>
                         <td className="py-4 px-4 font-mono text-emerald-600 font-bold text-xs">{r.check_in}</td>
-                        <td className="py-4 px-4 font-mono text-blue-600 font-bold text-xs">{r.check_out}</td>
+                        <td className="py-4 px-4 font-mono text-blue-600 font-bold text-xs">{r.check_out}{r.auto_checked_out && <AutoCheckoutTag />}</td>
                         <td className="py-4 px-4 font-mono text-xs font-bold text-[var(--text2)]">{r.worked_duration || '--'}</td>
                         <td className="py-4 px-4 text-right">
                           <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border ${

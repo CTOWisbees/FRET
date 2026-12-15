@@ -60,6 +60,7 @@ class Employee(models.Model):
     profile_pic_data = models.BinaryField(null=True, blank=True)
     profile_pic_mime = models.CharField(max_length=20, null=True, blank=True)
     blood_group = models.CharField(max_length=5, null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
     remarks = models.TextField(null=True, blank=True)
     rating = models.IntegerField(default=0)
     is_manager = models.BooleanField(default=False)
@@ -113,6 +114,9 @@ class Attendance(models.Model):
     check_in = models.DateTimeField(null=True, blank=True)
     check_out = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, default='Present')
+    # True while check_out is the assumed 11:59 PM set at check-in (not a real Check Out click).
+    # Read check_out through hrms.utils.effective_check_out so an active shift isn't shown as finished.
+    auto_checked_out = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'attendance'
@@ -182,6 +186,8 @@ class CompanySettings(models.Model):
     roles_json = models.TextField(null=True, blank=True)
     departments_json = models.TextField(null=True, blank=True)
     durations_json = models.TextField(null=True, blank=True)
+    # {role name: {"intro": str, "responsibilities": [str, ...]}}, edited in Settings → Roles.
+    role_details_json = models.TextField(null=True, blank=True)
 
     class Meta:
         db_table = 'company_settings'
