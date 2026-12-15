@@ -2,7 +2,10 @@ import datetime
 import json
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from hrms.models import HR, Attendance, Employee, EmployeeAccount
@@ -494,3 +497,29 @@ class RateLimitTests(TestCase):
         with mock.patch('hrms.middleware.REQUESTS_PER_MINUTE', 3):
             codes = [self.client.get('/api/master-data', **auth).status_code for _ in range(4)]
         self.assertEqual(codes, [200, 200, 200, 429])
+
+
+
+class DateOfBirthMigrationTests(TransactionTestCase):
+    """The beta branch already added employee.date_of_birth to some databases. Our migration must not fail on them."""
+
+    def tearDown(self):
+        call_command('migrate', verbosity=0)
+
+    def columns(self):
+        with connection.cursor() as cursor:
+            return [c.name for c in connection.introspection.get_table_description(cursor, Employee._meta.db_table)]
+
+    def test_0011_runs_when_the_column_already_exists(self):
+        MigrationExecutor(connection).migrate([('hrms', '0010_companysettings_role_details_json')])
+        self.assertNotIn('date_of_birth', self.columns())
+        with connection.cursor() as cursor:
+            cursor.execute(f'ALTER TABLE {Employee._meta.db_table} ADD COLUMN date_of_birth date NULL')
+        MigrationExecutor(connection).migrate([('hrms', '0011_employee_date_of_birth')])
+        self.assertEqual(self.columns().count('date_of_birth'), 1)
+
+    def test_0011_adds_the_column_when_it_is_missing(self):
+        MigrationExecutor(connection).migrate([('hrms', '0010_companysettings_role_details_json')])
+        self.assertNotIn('date_of_birth', self.columns())
+        MigrationExecutor(connection).migrate([('hrms', '0011_employee_date_of_birth')])
+        self.assertIn('date_of_birth', self.columns())
