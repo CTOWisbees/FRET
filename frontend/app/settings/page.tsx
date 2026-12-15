@@ -342,7 +342,7 @@ export default function SettingsPage() {
       setTimeout(() => setSaveSuccessMsg(''), 6000);
       setHrName(''); setHrEmail(''); setHrDesignation('HR Manager'); setHrPassword('');
     } catch (err: any) {
-      setHrError(err.response?.data?.message || 'Could not create the HR admin. Please try again.');
+      setHrError(err.response?.data?.message || err.response?.data?.error || 'Could not create the HR admin. Please try again.');
     } finally {
       setCreatingHr(false);
     }

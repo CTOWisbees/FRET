@@ -13,6 +13,7 @@ export default function AddEmployeePage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [gender, setGender] = useState('');
   const [department, setDepartment] = useState('Engineering');
   const [designation, setDesignation] = useState('');
@@ -100,6 +101,7 @@ export default function AddEmployeePage() {
       formData.append('name', name);
       formData.append('email', email);
       formData.append('phone', phone);
+      if (dateOfBirth) formData.append('date_of_birth', dateOfBirth);
       formData.append('gender', gender);
       formData.append('department', department);
       formData.append('designation', designation === 'other' ? designationOther : designation);
@@ -205,18 +207,26 @@ export default function AddEmployeePage() {
                   />
                 </div>
 
-                {empType === 'Normal' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text3)] mb-1">Phone Number</label>
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98765 43210"
-                      className="form-control"
-                    />
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text3)] mb-1">Phone Number</label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="form-control"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text3)] mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    className="form-control"
+                  />
+                </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text3)] mb-1">Gender *</label>

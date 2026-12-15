@@ -179,10 +179,10 @@ class RoleJobDescriptionTests(TestCase):
         self.assertNotEqual(details[self.IT]['intro'], ROLE_DATA[self.IT]['intro'])
 
     def test_roles_without_an_offer_letter_jd_start_empty(self):
-        from pdf_generator import ROLE_DATA
+        from hrms.utils import ROLE_JD_DEFAULTS
         details = self.get()['role_details']
         for role in details:
-            if role not in ROLE_DATA:
+            if role not in ROLE_JD_DEFAULTS:
                 self.assertEqual(details[role], {'intro': '', 'responsibilities': []}, role)
 
     def test_unknown_role_starts_empty(self):
@@ -523,3 +523,99 @@ class DateOfBirthMigrationTests(TransactionTestCase):
         self.assertNotIn('date_of_birth', self.columns())
         MigrationExecutor(connection).migrate([('hrms', '0011_employee_date_of_birth')])
         self.assertIn('date_of_birth', self.columns())
+
+
+class ProductionFixesTests(TestCase):
+    def setUp(self):
+        self.hr = HR.objects.create(name='Admin HR', email='admin.hr@example.com')
+        self.hr.set_password('secret1234')
+        self.hr.save()
+
+    def test_all_default_roles_have_jds_and_empty_saved_falls_back(self):
+        import json
+        from hrms.models import CompanySettings
+        from hrms.utils import get_role_details, DEFAULT_MASTER_ROLES
+        CompanySettings.objects.create(
+            roles_json=json.dumps(['IT Intern - Web & Automation Developer', 'Software Engineer', 'Equity Research Trainee']),
+            role_details_json=json.dumps({'Software Engineer': {'intro': '', 'responsibilities': []}}),
+        )
+        details = get_role_details()
+        self.assertTrue(details['IT Intern - Web & Automation Developer']['intro'])
+        self.assertTrue(details['Software Engineer']['intro'])
+        self.assertTrue(details['Equity Research Trainee']['intro'])
+        full_details = get_role_details(DEFAULT_MASTER_ROLES)
+        for role in DEFAULT_MASTER_ROLES:
+            self.assertTrue(full_details[role]['intro'], role)
+
+    def test_employee_without_phone_can_update_dob_and_hr_can_update_dob_phone(self):
+        import json
+        emp = Employee.objects.create(name='No Phone', email='nophone@example.com')
+        acc = EmployeeAccount.objects.create(employee=emp, email=emp.email, must_change_password=False)
+        res = self.client.post(
+            '/profile/update',
+            json.dumps({'phone': '', 'date_of_birth': '2001-05-14'}),
+            content_type='application/json',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer emp:{acc.id}',
+        )
+        self.assertEqual(res.status_code, 200)
+        emp.refresh_from_db()
+        self.assertEqual(emp.date_of_birth, datetime.date(2001, 5, 14))
+        self.assertIsNone(emp.phone)
+
+        res_hr = self.client.post(
+            '/profile/update',
+            json.dumps({'phone': '+91 98765 43210', 'date_of_birth': '1995-08-20'}),
+            content_type='application/json',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}',
+        )
+        self.assertEqual(res_hr.status_code, 200)
+        self.hr.refresh_from_db()
+        self.assertEqual(self.hr.phone, '9876543210')
+        self.assertEqual(self.hr.date_of_birth, datetime.date(1995, 8, 20))
+
+    def test_new_employee_gets_wisbees_default_password(self):
+        import json
+        res = self.client.post(
+            '/employees/add',
+            json.dumps({
+                'name': 'Fresh Joiner',
+                'email': 'fresh@example.com',
+                'department': 'Engineering',
+                'designation': 'Software Engineer',
+                'joining_date': '2026-12-15',
+                'emp_type': 'Normal',
+                'gender': 'male',
+                'date_of_birth': '2000-01-15',
+            }),
+            content_type='application/json',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}',
+        )
+        self.assertEqual(res.status_code, 200)
+        acc = EmployeeAccount.objects.get(email='fresh@example.com')
+        self.assertTrue(acc.check_password('WisBees'))
+        self.assertEqual(acc.employee.date_of_birth, datetime.date(2000, 1, 15))
+
+    def test_create_hr_sends_credentials_email(self):
+        import json
+        from unittest import mock
+        with mock.patch('hrms.views._send_hr_credentials_email', return_value=True) as mocked_mail:
+            res = self.client.post(
+                '/api/hr/create',
+                json.dumps({
+                    'name': 'New HR',
+                    'email': 'newhr@example.com',
+                    'designation': 'HR Lead',
+                    'password': 'TempPassword123',
+                }),
+                content_type='application/json',
+                HTTP_ACCEPT='application/json',
+                HTTP_AUTHORIZATION=f'Bearer hr:{self.hr.id}',
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['email_sent'])
+        mocked_mail.assert_called_once()
+        new_hr = HR.objects.get(email='newhr@example.com')
+        self.assertTrue(new_hr.check_password('TempPassword123'))

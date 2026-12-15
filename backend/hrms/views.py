@@ -218,7 +218,7 @@ def login_view(request):
                         email=emp_candidate.email,
                         must_change_password=True
                     )
-                    account.set_password('Wisbees@2026')
+                    account.set_password('WisBees')
                     account.save()
 
             if account and account.check_password(password):
@@ -277,7 +277,7 @@ def employee_login_view(request):
                     email=emp_candidate.email,
                     must_change_password=True
                 )
-                account.set_password('Wisbees@2026')
+                account.set_password('WisBees')
                 account.save()
 
         if account and account.check_password(password):
@@ -596,7 +596,7 @@ def forgot_password_view(request):
                         email=emp.email,
                         must_change_password=False
                     )
-                    emp_account.set_password('Wisbees@2026')
+                    emp_account.set_password('WisBees')
                     emp_account.save()
 
         if not hr_user and not emp_account:
@@ -1047,7 +1047,7 @@ def employee_dashboard_view(request):
 
 
 def get_employee_avatar_base64(employee):
-    if employee and employee.profile_pic_data:
+    if employee and getattr(employee, 'profile_pic_data', None):
         try:
             raw = bytes(employee.profile_pic_data)
             return f"data:{employee.profile_pic_mime or 'image/png'};base64,{base64.b64encode(raw).decode('utf-8')}"
@@ -1177,11 +1177,91 @@ def _hr_signup_closed(request):
     return redirect('login')
 
 
+def _send_hr_credentials_email(recipient_email, hr_name, designation, raw_password, portal_url):
+    """Send login credentials to a newly created HR admin via Graph API or SMTP fallback."""
+    subject = "Your WisBees FRET HR Portal Admin Account & Login Credentials"
+    login_url = f"{portal_url.rstrip('/')}/login"
+    html_content = f"""<!DOCTYPE html>
+    <html>
+    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 30px 15px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; overflow: hidden; border: 1px solid #e2e8f0;">
+        <tr>
+          <td style="background: #064e3b; padding: 26px 28px; text-align: center;">
+            <div style="font-size: 20px; font-weight: 800; color: #ffffff;">WisBees FRET HR Portal</div>
+            <div style="font-size: 13px; color: #a7f3d0; margin-top: 4px;">HR Administrator Access Granted</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 28px;">
+            <p style="font-size: 15px; color: #1e293b; margin: 0 0 14px 0;">Hello <strong>{hr_name}</strong>,</p>
+            <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 18px 0;">
+              You have been granted <strong>HR Administrator ({designation})</strong> access to the WisBees FRET HR Portal. Use the credentials below to sign in:
+            </p>
+            <div style="background: #f1f5f9; border-radius: 10px; padding: 16px 18px; margin: 0 0 22px 0; font-size: 13px; color: #1e293b; line-height: 1.8;">
+              <div><strong>Portal URL:</strong> <a href="{login_url}" style="color: #047857;">{login_url}</a></div>
+              <div><strong>Login Role:</strong> HR Admin</div>
+              <div><strong>Email:</strong> {recipient_email}</div>
+              <div><strong>Starting Password:</strong> <code style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">{raw_password}</code></div>
+            </div>
+            <div style="text-align: center; margin: 24px 0 12px 0;">
+              <a href="{login_url}" style="background-color: #047857; color: #ffffff; padding: 12px 28px; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 10px; display: inline-block;">
+                Sign In to HR Portal &rarr;
+              </a>
+            </div>
+            <p style="font-size: 12px; color: #64748b; margin: 18px 0 0 0;">
+              For security, please change your password after signing in.
+            </p>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>"""
+
+    try:
+        config = EmailConfig.objects.exclude(sender_email__isnull=True).exclude(sender_email='').first()
+        if config and config.sender_email and config.tenant_id and config.client_id and config.client_secret:
+            token = get_graph_token(None)
+            if token:
+                send_url = f"https://graph.microsoft.com/v1.0/users/{config.sender_email}/sendMail"
+                email_payload = {
+                    "message": {
+                        "subject": subject,
+                        "body": {"contentType": "HTML", "content": html_content},
+                        "toRecipients": [{"emailAddress": {"address": recipient_email}}]
+                    }
+                }
+                res = requests.post(send_url, json=email_payload, headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json"
+                }, timeout=15)
+                if res.status_code in (200, 202):
+                    return True
+    except Exception as e:
+        print(f"Graph HR credentials email error: {e}")
+
+    try:
+        from django.core.mail import send_mail
+        from django.conf import settings as django_settings
+        sender = getattr(django_settings, 'EMAIL_HOST_USER', 'noreply@wisbees.com')
+        send_mail(
+            subject=subject,
+            message=f"Hello {hr_name},\n\nYour HR Admin account is ready.\nPortal: {login_url}\nEmail: {recipient_email}\nPassword: {raw_password}\n",
+            from_email=sender,
+            recipient_list=[recipient_email],
+            html_message=html_content,
+            fail_silently=False
+        )
+        return True
+    except Exception as e:
+        print(f"SMTP HR credentials email error: {e}")
+        return False
+
+
 @csrf_exempt
 @hr_required
 @require_POST
 def api_create_hr(request):
-    """A signed-in HR creates another HR admin with a starting password to hand over."""
+    """A signed-in HR creates another HR admin with a starting password and emails their credentials."""
     try:
         data = json.loads(request.body)
     except Exception:
@@ -1209,9 +1289,18 @@ def api_create_hr(request):
     hr = HR(name=name, email=email, designation=designation, phone=phone or None)
     hr.set_password(password)
     hr.save()
+
+    portal_url = os.environ.get('FRONTEND_URL', 'https://fret.wisbees.com')
+    email_sent = _send_hr_credentials_email(email, name, designation, password, portal_url)
+    msg = (
+        f'HR admin account created for {email} and login credentials have been emailed.'
+        if email_sent else
+        f'HR admin account created for {email}. Share the starting password with them securely (email delivery unavailable).'
+    )
     return JsonResponse({
         'success': True,
-        'message': f'HR admin account created for {email}. Share the starting password with them securely.',
+        'email_sent': email_sent,
+        'message': msg,
         'hr': {'id': hr.id, 'name': hr.name, 'email': hr.email, 'designation': hr.designation},
     })
 
@@ -1616,6 +1705,13 @@ def add_employee_view(request):
         reporting_manager_id = data.get('reporting_manager_id')
         reporting_manager = Employee.objects.filter(id=reporting_manager_id).first() if reporting_manager_id else None
 
+        raw_dob = str(data.get('date_of_birth') or '').strip()
+        dob_val = None
+        if raw_dob:
+            dob_val, dob_err = parse_date_of_birth(raw_dob)
+            if dob_err:
+                return JsonResponse({'success': False, 'message': dob_err}, status=400)
+
         emp = Employee(
             emp_id=emp_id,
             name=data.get('name'),
@@ -1629,6 +1725,7 @@ def add_employee_view(request):
             salary=salary_num,
             joining_date=joining_date,
             end_date=end_date,
+            date_of_birth=dob_val,
             status=data.get('status', 'Active'),
             emp_type=emp_type,
             created_by_id=current_hr_id,
@@ -1643,7 +1740,7 @@ def add_employee_view(request):
             email=emp.email,
             must_change_password=True
         )
-        account.set_password("Wisbees@2026")
+        account.set_password("WisBees")
         account.save()
 
         if request.content_type == 'application/json' or 'application/json' in request.headers.get('Accept', ''):
@@ -4118,13 +4215,17 @@ def update_profile_view(request):
         data = request.POST
         blood_group = request.POST.get('blood_group', '').strip()
 
-    # Phone and date of birth (employee self-service). Invalid input saves nothing.
-    if isinstance(target_user, Employee):
+    # Phone and date of birth (self-service for Employee and HR). Invalid input saves nothing.
+    if isinstance(target_user, (Employee, HR)):
         if 'phone' in data:
-            phone = normalize_indian_phone(data.get('phone'))
-            if not phone:
-                return JsonResponse({'success': False, 'message': 'Enter a valid 10-digit Indian mobile number.'}, status=400)
-            target_user.phone = phone
+            raw_phone = str(data.get('phone') or '').strip()
+            if raw_phone:
+                phone = normalize_indian_phone(raw_phone)
+                if not phone:
+                    return JsonResponse({'success': False, 'message': 'Enter a valid 10-digit Indian mobile number.'}, status=400)
+                target_user.phone = phone
+            else:
+                target_user.phone = None
         if 'date_of_birth' in data:
             raw_dob = str(data.get('date_of_birth') or '').strip()
             if raw_dob:
@@ -4149,7 +4250,7 @@ def update_profile_view(request):
             'phone': getattr(target_user, 'phone', None),
             'date_of_birth': target_user.date_of_birth.isoformat() if getattr(target_user, 'date_of_birth', None) else '',
             'has_photo': bool(getattr(target_user, 'profile_pic_data', None)),
-            'avatar_url': get_employee_avatar_base64(target_user) or f"/employee/{target_user.id}/avatar"
+            'avatar_url': (get_employee_avatar_base64(target_user) or f"/employee/{target_user.id}/avatar") if isinstance(target_user, Employee) else None
         })
     messages.success(request, 'Profile updated successfully!')
     return redirect(redirect_route)

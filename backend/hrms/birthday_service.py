@@ -6,7 +6,7 @@ generating customized celebratory PDF and banner assets, and delivering via SMTP
 
 import os
 import smtplib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.image import MIMEImage
@@ -16,6 +16,11 @@ from django.conf import settings
 from hrms.models import Employee, HR
 from hrms.birthday_banner import create_birthday_banner
 from hrms.birthday_pdf import generate_birthday_wishes_pdf
+
+
+def _ist_today():
+    ist = dt_timezone(timedelta(hours=5, minutes=30))
+    return datetime.now(ist).date()
 
 
 def get_smtp_connection():
@@ -260,7 +265,7 @@ def send_birthday_wish(user_data, force=False):
         raise e
 
     # 6. Record last_birthday_wish_year to prevent duplicate delivery
-    current_year = date.today().year
+    current_year = _ist_today().year
     model_name = user_data.get('model')
     user_id = user_data.get('id')
     if model_name == 'Employee':
@@ -283,7 +288,7 @@ def find_birthday_recipients_for_date(target_date=None, force=False):
     De-duplicates by recipient email address.
     """
     if target_date is None:
-        target_date = date.today()
+        target_date = _ist_today()
 
     month = target_date.month
     day = target_date.day

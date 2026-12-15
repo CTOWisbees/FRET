@@ -149,7 +149,7 @@ Rules for "email_body":
   - For Full-time: Warm welcome to the regular full-time team, attaching Full-time Employment Offer Letter & Non-Disclosure Agreement (NDA).
   - For Trainee: Welcome to the WisBees Trainee Program, attaching Trainee Appointment Offer Letter & NDA.
   - For Intern: Welcome to the internship, attaching Internship Offer Letter & NDA.
-- Include WisBees Operations Portal URL: https://ops.wisbees.com and mention credentials (Default Password: Wisbees@2026, change password upon first login).
+- Include WisBees Operations Portal URL: https://ops.wisbees.com and mention credentials (Default Password: WisBees, change password upon first login).
 - Polite corporate sign-off from HR-DEPARTMENT, TimeArrow Pvt. Ltd. (WisBees).
 """
 

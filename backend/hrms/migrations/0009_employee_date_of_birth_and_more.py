@@ -3,6 +3,37 @@
 from django.db import migrations, models
 
 
+def _add_column_if_missing(apps, schema_editor, model_name, col_name, col_sql):
+    connection = schema_editor.connection
+    table = apps.get_model('hrms', model_name)._meta.db_table
+    with connection.cursor() as cursor:
+        columns = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+        if col_name not in columns:
+            cursor.execute(f'ALTER TABLE {schema_editor.quote_name(table)} ADD COLUMN {col_name} {col_sql}')
+
+
+def _drop_column_if_present(apps, schema_editor, model_name, col_name):
+    connection = schema_editor.connection
+    table = apps.get_model('hrms', model_name)._meta.db_table
+    with connection.cursor() as cursor:
+        columns = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+        if col_name in columns:
+            cursor.execute(f'ALTER TABLE {schema_editor.quote_name(table)} DROP COLUMN {col_name}')
+
+
+def add_missing_columns(apps, schema_editor):
+    for model_name in ('Employee', 'HR'):
+        _add_column_if_missing(apps, schema_editor, model_name, 'date_of_birth', 'date NULL')
+        _add_column_if_missing(apps, schema_editor, model_name, 'last_birthday_wish_year', 'integer NULL')
+        _add_column_if_missing(apps, schema_editor, model_name, 'personal_email', 'varchar(120) NULL')
+
+
+def drop_columns(apps, schema_editor):
+    for model_name in ('Employee', 'HR'):
+        for col_name in ('date_of_birth', 'last_birthday_wish_year', 'personal_email'):
+            _drop_column_if_present(apps, schema_editor, model_name, col_name)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,34 +41,41 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
-            model_name='employee',
-            name='date_of_birth',
-            field=models.DateField(blank=True, null=True),
-        ),
-        migrations.AddField(
-            model_name='employee',
-            name='last_birthday_wish_year',
-            field=models.IntegerField(blank=True, null=True),
-        ),
-        migrations.AddField(
-            model_name='employee',
-            name='personal_email',
-            field=models.CharField(blank=True, max_length=120, null=True),
-        ),
-        migrations.AddField(
-            model_name='hr',
-            name='date_of_birth',
-            field=models.DateField(blank=True, null=True),
-        ),
-        migrations.AddField(
-            model_name='hr',
-            name='last_birthday_wish_year',
-            field=models.IntegerField(blank=True, null=True),
-        ),
-        migrations.AddField(
-            model_name='hr',
-            name='personal_email',
-            field=models.CharField(blank=True, max_length=120, null=True),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddField(
+                    model_name='employee',
+                    name='date_of_birth',
+                    field=models.DateField(blank=True, null=True),
+                ),
+                migrations.AddField(
+                    model_name='employee',
+                    name='last_birthday_wish_year',
+                    field=models.IntegerField(blank=True, null=True),
+                ),
+                migrations.AddField(
+                    model_name='employee',
+                    name='personal_email',
+                    field=models.CharField(blank=True, max_length=120, null=True),
+                ),
+                migrations.AddField(
+                    model_name='hr',
+                    name='date_of_birth',
+                    field=models.DateField(blank=True, null=True),
+                ),
+                migrations.AddField(
+                    model_name='hr',
+                    name='last_birthday_wish_year',
+                    field=models.IntegerField(blank=True, null=True),
+                ),
+                migrations.AddField(
+                    model_name='hr',
+                    name='personal_email',
+                    field=models.CharField(blank=True, max_length=120, null=True),
+                ),
+            ],
+            database_operations=[
+                migrations.RunPython(add_missing_columns, drop_columns),
+            ],
         ),
     ]
