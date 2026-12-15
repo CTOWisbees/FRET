@@ -180,7 +180,7 @@ def login_view(request):
 
         if login_type == 'hr':
             if HR.objects.count() == 0:
-                hr_user = HR.objects.create(name='HR Admin', email='hr@wisbees.com', designation='HR Administrator')
+                hr_user = HR.objects.create(name='HR Admin', email='hr@wisbees.com', designation='HR Administrator', is_super=True)
                 hr_user.set_password('admin123')
                 hr_user.save()
 
@@ -200,7 +200,8 @@ def login_view(request):
                             'name': user.name,
                             'email': user.email,
                             'designation': user.designation or 'HR Manager',
-                            'role': 'hr'
+                            'role': 'hr',
+                            'is_super': bool(user.is_super)
                         }
                     })
                 return redirect('dashboard')
@@ -1261,7 +1262,9 @@ def _send_hr_credentials_email(recipient_email, hr_name, designation, raw_passwo
 @hr_required
 @require_POST
 def api_create_hr(request):
-    """A signed-in HR creates another HR admin with a starting password and emails their credentials."""
+    """The super HR creates another HR admin with a starting password and emails their credentials."""
+    if not getattr(request.current_user, 'is_super', False):
+        return JsonResponse({'success': False, 'message': 'Only the super HR can add HR admins.'}, status=403)
     try:
         data = json.loads(request.body)
     except Exception:
@@ -1501,6 +1504,8 @@ def verify_otp_view(request):
                     phone=hr_data.get('phone', '')
                 )
                 hr.set_password(hr_data['password'])
+
+            hr.is_super = True  # sign-up only opens while no HR exists, so this is the first HR
 
             if hr_data.get('signature_data'):
                 try:
@@ -2870,6 +2875,22 @@ def profile_view(request):
         if designation:
             user.designation = designation
 
+        new_email = (request.POST.get('email') or '').strip().lower()
+        if new_email and new_email != (user.email or '').lower():
+            def refuse_email(msg, status=400):
+                return JsonResponse({'success': False, 'message': msg}, status=status)
+            if not user.is_super:
+                return refuse_email('Only the super HR can change the sign-in email.', 403)
+            try:
+                validate_email(new_email)
+            except ValidationError:
+                return refuse_email('Enter a valid email address.')
+            if not user.check_password(request.POST.get('current_password') or ''):
+                return refuse_email('Enter your current password to change the email.')
+            if HR.objects.filter(email__iexact=new_email).exclude(id=user.id).exists():
+                return refuse_email('This email address is already used by another HR administrator.')
+            user.email = new_email
+
         if 'signature' in request.FILES:
             file = request.FILES['signature']
             if file and file.name and allowed_file(file.name):
@@ -2901,6 +2922,7 @@ def profile_view(request):
                 'created_at': created_at_str,
                 'has_signature': bool(user.signature_data or user.signature_path),
                 'signature_url': f"/signature/{user.id}",
+                'is_super': bool(user.is_super),
             }
         })
 
