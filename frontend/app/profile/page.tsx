@@ -52,6 +52,8 @@ export default function ProfilePage() {
   const [hrUser, setHrUser] = useState<any>(null);
   const [hrName, setHrName] = useState('');
   const [hrPhone, setHrPhone] = useState('');
+  const [hrEmail, setHrEmail] = useState('');
+  const [hrCurrentPassword, setHrCurrentPassword] = useState('');
   const [hrDesignation, setHrDesignation] = useState('');
   const [hrNewPassword, setHrNewPassword] = useState('');
   const [hrConfirmPassword, setHrConfirmPassword] = useState('');
@@ -92,6 +94,11 @@ export default function ProfilePage() {
           setHrUser(res.data.user);
           setHrName(res.data.user?.name || '');
           setHrPhone(res.data.user?.phone || '');
+          setHrEmail(res.data.user?.email || '');
+          try {
+            const stored = JSON.parse(localStorage.getItem('fret_user') || '{}');
+            localStorage.setItem('fret_user', JSON.stringify({ ...stored, email: res.data.user?.email, is_super: Boolean(res.data.user?.is_super) }));
+          } catch {}
           setHrDesignation(res.data.user?.designation || 'HR Manager');
         } else {
           setEmployee(res.data.employee);
@@ -308,6 +315,10 @@ export default function ProfilePage() {
       formData.append('name', hrName);
       formData.append('phone', hrPhone);
       formData.append('designation', hrDesignation);
+      if (hrUser?.is_super && hrEmail.trim().toLowerCase() !== (hrUser.email || '').toLowerCase()) {
+        formData.append('email', hrEmail.trim());
+        formData.append('current_password', hrCurrentPassword);
+      }
       if (hrNewPassword) formData.append('new_password', hrNewPassword);
       if (sigFile) formData.append('signature', sigFile);
 
@@ -315,10 +326,11 @@ export default function ProfilePage() {
       showAlert('HR profile updated successfully!');
       setHrNewPassword('');
       setHrConfirmPassword('');
+      setHrCurrentPassword('');
       await fetchProfile();
     } catch (e: any) {
       console.error(e);
-      showAlert('Failed to save HR profile.', 'error');
+      showAlert(e?.response?.data?.message || 'Failed to save HR profile.', 'error');
     } finally {
       setSavingHr(false);
     }
@@ -1129,6 +1141,38 @@ export default function ProfilePage() {
                         className="w-full px-4 py-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-sm font-medium text-[var(--text)] focus:outline-none focus:border-[var(--primary)] transition"
                       />
                     </div>
+
+                    <div className={hrUser?.is_super && hrEmail.trim().toLowerCase() !== (hrUser?.email || '').toLowerCase() ? '' : 'sm:col-span-2'}>
+                      <label htmlFor="hr-email" className="block text-xs font-bold uppercase tracking-wider text-[var(--text3)] mb-2">
+                        Sign-in email{hrUser?.is_super ? '' : ' (only the super HR can change it)'}
+                      </label>
+                      <input
+                        id="hr-email"
+                        type="email"
+                        value={hrEmail}
+                        readOnly={!hrUser?.is_super}
+                        onChange={(e) => setHrEmail(e.target.value)}
+                        className="w-full px-4 py-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-sm font-medium text-[var(--text)] focus:outline-none focus:border-[var(--primary)] transition read-only:opacity-70"
+                      />
+                    </div>
+
+                    {hrUser?.is_super && hrEmail.trim().toLowerCase() !== (hrUser?.email || '').toLowerCase() && (
+                      <div>
+                        <label htmlFor="hr-current-password" className="block text-xs font-bold uppercase tracking-wider text-[var(--text3)] mb-2">
+                          Current password *
+                        </label>
+                        <input
+                          id="hr-current-password"
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={hrCurrentPassword}
+                          onChange={(e) => setHrCurrentPassword(e.target.value)}
+                          placeholder="Needed to change the email"
+                          className="w-full px-4 py-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-sm font-medium text-[var(--text)] focus:outline-none focus:border-[var(--primary)] transition"
+                        />
+                      </div>
+                    )}
 
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text3)] mb-2">
