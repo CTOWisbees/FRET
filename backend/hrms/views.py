@@ -17,6 +17,8 @@ from django.http import HttpResponse, JsonResponse, FileResponse, Http404
 from django.contrib import messages
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q, Count, Sum, F
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
@@ -27,6 +29,7 @@ from hrms.models import (
     EmailConfig, CompanySettings, OfferLetterDraft, Announcement, ResearchReport,
     KRAItem
 )
+from hrms.ratelimit import rate_limit
 from hrms.utils import (
     UPLOAD_DIR, RESEARCH_UPLOAD_DIR, ALLOWED_EXTENSIONS, allowed_file,
     RESEARCH_REPORT_RETENTION_DAYS,
@@ -35,7 +38,10 @@ from hrms.utils import (
     _get_offer_draft_data, _upsert_offer_draft, _compile_research_context,
     _purge_expired_research_reports, _research_report_or_403,
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
-    get_master_roles, get_master_departments, get_master_durations
+    get_master_roles, get_master_departments, get_master_durations,
+    get_role_details, save_role_details,
+    normalize_indian_phone, parse_date_of_birth,
+    end_of_day, is_shift_active, effective_check_out
 )
 from pdf_generator import (
     generate_experience_letter_pdf, generate_offer_letter_pdf, generate_nda_pdf, generate_leave_approval_pdf, ROLE_KEYS, ROLE_DATA
@@ -54,6 +60,25 @@ def login_required_custom(view_func):
         if not getattr(request, 'current_user', None) or not request.current_user.is_authenticated:
             return redirect('login')
         return view_func(request, *args, **kwargs)
+    wrapper.__name__ = view_func.__name__
+    return wrapper
+
+
+def unauthorized_response(request, signed_in=False):
+    """401 when nobody is signed in, 403 when an employee reaches an HR-only endpoint (pages go to login)."""
+    message = 'HR access required.' if signed_in else 'Not signed in.'
+    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': message, 'error': message}, status=403 if signed_in else 401)
+    return redirect('login')
+
+
+def hr_required(view_func):
+    """HR-only endpoint: anonymous visitors and employees are refused."""
+    def wrapper(request, *args, **kwargs):
+        user = getattr(request, 'current_user', None)
+        if isinstance(user, HR) and user.is_authenticated:
+            return view_func(request, *args, **kwargs)
+        return unauthorized_response(request, signed_in=bool(user and getattr(user, 'is_authenticated', False)))
     wrapper.__name__ = view_func.__name__
     return wrapper
 
@@ -120,6 +145,7 @@ def index(request):
 
 
 @csrf_exempt
+@rate_limit('login', 5, 900, failures_only=True)
 def login_view(request):
     if request.method == 'OPTIONS':
         response = HttpResponse(status=200)
@@ -537,6 +563,7 @@ def _send_reset_password_email(recipient_email, user_name, reset_link):
 
 
 @csrf_exempt
+@rate_limit('forgot', 5, 3600)
 def forgot_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -619,6 +646,7 @@ def forgot_password_view(request):
 
 
 @csrf_exempt
+@rate_limit('reset', 5, 900, failures_only=True)
 def reset_password_view(request):
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
@@ -724,19 +752,22 @@ def reset_password_view(request):
 
 
 def resolve_employee_id(request):
-    emp_id = request.headers.get('X-Employee-Id')
-    if emp_id:
-        try:
-            return int(emp_id)
-        except Exception:
-            pass
-
+    # The logged-in employee (resolved by AuthMiddleware from the session or token)
+    # wins over the raw X-Employee-Id header. The frontend puts the *account* id in
+    # that header, which differs from the employee id once any employee lacks an account.
     user = getattr(request, 'current_user', None)
     if user and getattr(user, 'is_authenticated', False):
         if isinstance(user, EmployeeAccount):
             return user.employee_id
         if isinstance(user, Employee):
             return user.id
+
+    emp_id = request.headers.get('X-Employee-Id')
+    if emp_id:
+        try:
+            return int(emp_id)
+        except Exception:
+            pass
 
     auth_header = request.headers.get('Authorization') or request.headers.get('X-User-Auth')
     if auth_header:
@@ -835,13 +866,14 @@ def employee_dashboard_view(request):
 
     worked_duration_str = None
     today_status_label = 'Not Checked In'
+    today_check_out = effective_check_out(today_attendance)  # None while the shift is active
     if today_attendance and today_attendance.check_in:
-        end_t = today_attendance.check_out or timezone.now()
+        end_t = today_check_out or timezone.now()
         diff_secs = safe_time_diff_seconds(end_t, today_attendance.check_in)
         hours = diff_secs // 3600
         mins = (diff_secs % 3600) // 60
         worked_duration_str = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
-        if not today_attendance.check_out:
+        if not today_check_out:
             today_status_label = 'Present (Active)'
         else:
             today_status_label = 'Shift Completed'
@@ -940,6 +972,7 @@ def employee_dashboard_view(request):
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'gender': employee.gender or 'female',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -953,15 +986,16 @@ def employee_dashboard_view(request):
             'today_attendance': {
                 'has_record': bool(today_attendance),
                 'check_in': format_local_time(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out': format_local_time(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out': format_local_time(today_check_out) if today_check_out else None,
                 'check_in_iso': safe_isoformat(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_iso': safe_isoformat(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_iso': safe_isoformat(today_check_out) if today_check_out else None,
                 'check_in_timestamp': safe_timestamp_ms(today_attendance.check_in) if (today_attendance and today_attendance.check_in) else None,
-                'check_out_timestamp': safe_timestamp_ms(today_attendance.check_out) if (today_attendance and today_attendance.check_out) else None,
+                'check_out_timestamp': safe_timestamp_ms(today_check_out) if today_check_out else None,
                 'worked_duration': worked_duration_str,
                 'status_label': today_status_label,
                 'is_checked_in': bool(today_attendance and today_attendance.check_in),
-                'is_checked_out': bool(today_attendance and today_attendance.check_out),
+                'is_checked_out': bool(today_check_out),
+                'auto_checked_out': bool(today_check_out and today_attendance.auto_checked_out),
             },
             'stats': {
                 'attendance_percent': attendance_percent,
@@ -1090,6 +1124,7 @@ def api_employee_me(request):
         'emp_type': employee.emp_type or 'Normal',
         'status': employee.status or 'Active',
         'blood_group': employee.blood_group or '',
+        'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
         'is_manager': bool(employee.is_manager),
         'managed_department': employee.managed_department or '',
         'is_superadmin': bool(employee.is_superadmin),
@@ -1130,8 +1165,63 @@ def employee_logout_view(request):
     return redirect('login')
 
 
+def _hr_signup_closed(request):
+    """Public HR sign-up is only open while no HR exists yet (the first admin); after that HR admins are
+    created by a signed-in HR from Settings."""
+    if not HR.objects.exists():
+        return None
+    msg = 'HR sign-up is closed. Ask an HR administrator to create your account.'
+    if request.method == 'POST' or request.headers.get('Accept') == 'application/json' or request.path.startswith('/api/'):
+        return JsonResponse({'success': False, 'message': msg, 'error': msg}, status=403)
+    messages.error(request, msg)
+    return redirect('login')
+
+
 @csrf_exempt
+@hr_required
+@require_POST
+def api_create_hr(request):
+    """A signed-in HR creates another HR admin with a starting password to hand over."""
+    try:
+        data = json.loads(request.body)
+    except Exception:
+        data = {}
+    name = str(data.get('name', '')).strip()
+    email = str(data.get('email', '')).strip().lower()
+    password = str(data.get('password', ''))
+    designation = str(data.get('designation', '')).strip() or 'HR Manager'
+    phone = str(data.get('phone', '')).strip()
+
+    def refuse(msg):
+        return JsonResponse({'success': False, 'message': msg}, status=400)
+
+    if not name or not email or not password:
+        return refuse('Name, email and password are required.')
+    try:
+        validate_email(email)
+    except ValidationError:
+        return refuse('Enter a valid email address.')
+    if len(password) < 8:
+        return refuse('The starting password must be at least 8 characters.')
+    if HR.objects.filter(email__iexact=email).exists():
+        return refuse('This email address is already registered as an HR administrator.')
+
+    hr = HR(name=name, email=email, designation=designation, phone=phone or None)
+    hr.set_password(password)
+    hr.save()
+    return JsonResponse({
+        'success': True,
+        'message': f'HR admin account created for {email}. Share the starting password with them securely.',
+        'hr': {'id': hr.id, 'name': hr.name, 'email': hr.email, 'designation': hr.designation},
+    })
+
+
+@csrf_exempt
+@rate_limit('register', 5, 900)
 def register_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     if request.method == 'POST':
         is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
         if is_json:
@@ -1216,7 +1306,11 @@ def register_view(request):
 
 
 @csrf_exempt
+@rate_limit('resend-otp', 5, 900)
 def resend_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
     if request.method == 'POST':
         if is_json:
@@ -1265,7 +1359,11 @@ def resend_otp_view(request):
 
 
 @csrf_exempt
+@rate_limit('otp', 5, 900, failures_only=True)
 def verify_otp_view(request):
+    closed = _hr_signup_closed(request)
+    if closed:
+        return closed
     is_json = request.content_type == 'application/json' or request.headers.get('Accept') == 'application/json'
 
     if request.method == 'POST':
@@ -1467,6 +1565,7 @@ def employees_view(request):
 
 
 @csrf_exempt
+@hr_required
 def add_employee_view(request):
     if request.method == 'POST':
         try:
@@ -1557,6 +1656,7 @@ def add_employee_view(request):
 
 
 @csrf_exempt
+@hr_required
 def edit_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if request.method == 'POST':
@@ -1581,6 +1681,15 @@ def edit_employee_view(request, emp_id):
             emp.emp_type = str(data.get('emp_type')).strip()
         if data.get('blood_group') is not None:
             emp.blood_group = str(data.get('blood_group')).strip()
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                emp.date_of_birth = dob
+            else:
+                emp.date_of_birth = None
         if data.get('status') is not None:
             emp.status = data.get('status')
         if 'is_manager' in data:
@@ -1642,6 +1751,7 @@ def edit_employee_view(request, emp_id):
 
 
 @csrf_exempt
+@hr_required
 def api_update_employee_remark(request, emp_id):
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed'}, status=405)
@@ -1672,6 +1782,7 @@ def api_update_employee_remark(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def delete_employee_view(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     if emp.status == 'Active':
@@ -1691,6 +1802,7 @@ def delete_employee_view(request, emp_id):
 
 @csrf_exempt
 @require_POST
+@hr_required
 def clone_employee_view(request, emp_id):
     """
     Clones an existing employee record to transition them into a new role/appointment (e.g., Intern -> Trainee -> Full-time).
@@ -1821,6 +1933,7 @@ def employee_profile_view(request):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'is_manager': bool(employee.is_manager),
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
@@ -1857,12 +1970,14 @@ def api_offer_roles(request):
 def api_master_data_get(request):
     return JsonResponse({
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
 
 
 @csrf_exempt
+@hr_required
 def api_master_data_save(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
@@ -1877,6 +1992,9 @@ def api_master_data_save(request):
 
     if 'roles' in data and isinstance(data['roles'], list):
         settings.roles_json = json.dumps(data['roles'])
+    if 'role_details' in data:
+        roles_now = data['roles'] if isinstance(data.get('roles'), list) else get_master_roles()
+        save_role_details(settings, data['role_details'], roles_now)
     if 'departments' in data and isinstance(data['departments'], list):
         settings.departments_json = json.dumps(data['departments'])
     if 'durations' in data and isinstance(data['durations'], list):
@@ -1888,6 +2006,7 @@ def api_master_data_save(request):
         'success': True,
         'message': 'Master data updated successfully',
         'roles': get_master_roles(),
+        'role_details': get_role_details(),
         'departments': get_master_departments(),
         'durations': get_master_durations(),
     })
@@ -1960,6 +2079,8 @@ def api_offer_draft_save(request):
 
 
 @csrf_exempt
+@hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_offer(request):
     """Generates offer letter and matching email body using Groq AI for any role."""
     try:
@@ -2005,6 +2126,8 @@ def api_ai_generate_offer(request):
 
 
 @csrf_exempt
+@hr_required
+@rate_limit('ai', 20, 3600, by='user')
 def api_ai_generate_experience(request):
     """Generates experience certificate content and email body using Groq AI."""
     try:
@@ -2578,6 +2701,7 @@ def save_email_config(request):
 
 
 @csrf_exempt
+@hr_required
 def save_company_settings(request):
     company = CompanySettings.objects.first()
     if not company:
@@ -2629,14 +2753,13 @@ def profile_view(request):
         elif 'employee_id' in request.session:
             return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
         else:
-            user = HR.objects.first()
+            return unauthorized_response(request)
 
     if isinstance(user, EmployeeAccount) or isinstance(user, Employee):
         return api_employee_me(request) if (request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.path.startswith('/api/')) else employee_profile_view(request)
 
     if not user:
-        user = HR.objects.first()
-
+        return unauthorized_response(request)
 
     if request.method == 'POST':
         name = request.POST.get('name')
@@ -2694,7 +2817,9 @@ def api_stats(request):
     if isinstance(user, EmployeeAccount):
         return JsonResponse({'is_hr': False, 'role': 'employee', 'redirect': '/employee-dashboard'})
 
-    hr_user = user if isinstance(user, HR) else HR.objects.first()
+    if not isinstance(user, HR):
+        return unauthorized_response(request)
+    hr_user = user
     hr_name = hr_user.name if hr_user else 'HR Admin'
     hr_designation = getattr(hr_user, 'designation', 'HR Manager') if hr_user else 'HR Manager'
 
@@ -2799,6 +2924,7 @@ def get_cached_employees():
     return emps
 
 @csrf_exempt
+@hr_required
 def api_employees_list(request):
     emps = get_cached_employees()
     drafts = {d.employee_id: d for d in OfferLetterDraft.objects.filter(employee_id__in=[e.id for e in emps])}
@@ -2815,6 +2941,7 @@ def api_employees_list(request):
         'status': e.status or 'Active',
         'salary': float(e.salary or 0),
         'blood_group': e.blood_group or '',
+        'date_of_birth': e.date_of_birth.isoformat() if e.date_of_birth else '',
         'offer_sent': bool(e.offer_sent),
         'offer_role': drafts.get(e.id).role_key if drafts.get(e.id) else None,
         'offer_role_title': drafts.get(e.id).role_title if drafts.get(e.id) else None,
@@ -2834,6 +2961,7 @@ def api_employees_list(request):
 
 
 @csrf_exempt
+@hr_required
 def api_employee(request, emp_id):
     emp = get_object_or_404(Employee, id=emp_id)
     return JsonResponse({
@@ -2855,6 +2983,7 @@ def api_employee(request, emp_id):
         'reporting_manager_name': emp.reporting_manager.name if emp.reporting_manager else '',
         'salary': float(emp.salary or 0),
         'blood_group': emp.blood_group or '',
+        'date_of_birth': emp.date_of_birth.isoformat() if emp.date_of_birth else '',
         'remarks': emp.remarks or '',
         'rating': int(getattr(emp, 'rating', 0) or 0),
         'joining_date': emp.joining_date.isoformat() if emp.joining_date else None,
@@ -3395,21 +3524,33 @@ def checkin(request):
         if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
+    if record and record.check_in and not is_shift_active(record):
+        msg = 'You have already checked out today. Your shift is complete.'
+        if wants_json:
+            return JsonResponse({'success': False, 'message': msg, 'status': 'Shift Completed'}, status=400)
+        messages.error(request, msg)
+        return redirect('employee_dashboard')
+    # Assume the shift ends at 11:59 PM; a real Check Out click replaces this.
     if not record:
         record = Attendance.objects.create(
             employee_id=employee_id,
             date=today,
             check_in=timezone.now(),
+            check_out=end_of_day(today),
+            auto_checked_out=True,
             status='Present'
         )
     elif not record.check_in:
         record.check_in = timezone.now()
+        record.check_out = end_of_day(today)
+        record.auto_checked_out = True
         record.status = 'Present'
         record.save()
 
-    if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+    if wants_json:
         return JsonResponse({
             'success': True,
             'message': 'Check-in successful!',
@@ -3431,19 +3572,23 @@ def checkout(request):
             return JsonResponse({'success': False, 'error': 'Unauthorized'}, status=401)
         return redirect('login')
 
+    wants_json = request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json'
     today = timezone.localtime(timezone.now()).date()
     record = Attendance.objects.filter(employee_id=employee_id, date=today).first()
-    if not record:
-        record = Attendance.objects.create(
-            employee_id=employee_id,
-            date=today,
-            check_in=timezone.now(),
-            check_out=timezone.now(),
-            status='Present'
-        )
-    else:
-        record.check_out = timezone.now()
-        record.save()
+    error = None
+    if not record or not record.check_in:
+        error = 'You have not checked in today, so there is nothing to check out.'
+    elif not is_shift_active(record):
+        error = f'You already checked out today at {format_local_time(record.check_out)}.'
+    if error:
+        if wants_json:
+            return JsonResponse({'success': False, 'message': error}, status=400)
+        messages.error(request, error)
+        return redirect('employee_dashboard')
+
+    record.check_out = timezone.now()
+    record.auto_checked_out = False
+    record.save()
 
     diff_secs = safe_time_diff_seconds(record.check_out, record.check_in or record.check_out)
     hours = diff_secs // 3600
@@ -3505,19 +3650,21 @@ def attendance_view(request):
         records_list = []
         for r in records:
             dur_str = '--'
-            if r.check_in and r.check_out:
-                diff_s = safe_time_diff_seconds(r.check_out, r.check_in)
+            r_out = effective_check_out(r)  # None while the shift is active
+            if r.check_in and r_out:
+                diff_s = safe_time_diff_seconds(r_out, r.check_in)
                 h = diff_s // 3600
                 m = (diff_s % 3600) // 60
                 dur_str = f"{h}h {m}m" if h > 0 else f"{m}m"
-            elif r.check_in:
+            elif r.check_in and is_shift_active(r):
                 dur_str = "In Progress"
 
             records_list.append({
                 'id': r.id,
                 'date': r.date.strftime('%d %b %Y') if r.date else '',
                 'check_in': format_local_time(r.check_in) or '--:--',
-                'check_out': format_local_time(r.check_out) or '--:--',
+                'check_out': format_local_time(r_out) or '--:--',
+                'auto_checked_out': bool(r_out and r.auto_checked_out),
                 'worked_duration': dur_str,
                 'status': r.status
             })
@@ -3549,6 +3696,7 @@ def attendance_view(request):
 
 
 @csrf_exempt
+@hr_required
 def attendance_management(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -3598,7 +3746,8 @@ def attendance_management(request):
                 'department': emp.department if emp else '',
                 'designation': emp.designation if emp else '',
                 'check_in': format_local_time(r.check_in) or '--',
-                'check_out': format_local_time(r.check_out) or '--',
+                'check_out': format_local_time(effective_check_out(r)) or '--',
+                'auto_checked_out': bool(effective_check_out(r) and r.auto_checked_out),
                 'status': r.status or 'Present',
             })
         return JsonResponse({
@@ -3616,6 +3765,7 @@ def attendance_management(request):
 
 
 @csrf_exempt
+@hr_required
 def export_attendance(request):
     employee_id = request.GET.get('employee_id') or request.GET.get('emp_id')
     from_date = request.GET.get('from_date') or request.GET.get('from')
@@ -3646,8 +3796,10 @@ def export_attendance(request):
             "Type": emp.emp_type if emp else "Normal",
             "Department": emp.department if emp else "",
             "Designation": emp.designation if emp else "",
-            "Check In": record.check_in.strftime('%I:%M %p') if record.check_in else "--",
-            "Check Out": record.check_out.strftime('%I:%M %p') if record.check_out else "--",
+            "Check In": format_local_time(record.check_in) or "--",
+            "Check Out": (
+                format_local_time(effective_check_out(record)) if effective_check_out(record) else "--"
+            ),
             "Status": record.status or "Present"
         })
 
@@ -3963,7 +4115,25 @@ def update_profile_view(request):
             data = {}
         blood_group = data.get('blood_group', '').strip()
     else:
+        data = request.POST
         blood_group = request.POST.get('blood_group', '').strip()
+
+    # Phone and date of birth (employee self-service). Invalid input saves nothing.
+    if isinstance(target_user, Employee):
+        if 'phone' in data:
+            phone = normalize_indian_phone(data.get('phone'))
+            if not phone:
+                return JsonResponse({'success': False, 'message': 'Enter a valid 10-digit Indian mobile number.'}, status=400)
+            target_user.phone = phone
+        if 'date_of_birth' in data:
+            raw_dob = str(data.get('date_of_birth') or '').strip()
+            if raw_dob:
+                dob, err = parse_date_of_birth(raw_dob)
+                if err:
+                    return JsonResponse({'success': False, 'message': err}, status=400)
+                target_user.date_of_birth = dob
+            else:
+                target_user.date_of_birth = None
 
     if isinstance(target_user, Employee) and blood_group:
         allowed_groups = {'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'}
@@ -3976,6 +4146,8 @@ def update_profile_view(request):
             'success': True,
             'message': 'Profile updated successfully!',
             'blood_group': getattr(target_user, 'blood_group', None),
+            'phone': getattr(target_user, 'phone', None),
+            'date_of_birth': target_user.date_of_birth.isoformat() if getattr(target_user, 'date_of_birth', None) else '',
             'has_photo': bool(getattr(target_user, 'profile_pic_data', None)),
             'avatar_url': get_employee_avatar_base64(target_user) or f"/employee/{target_user.id}/avatar"
         })
@@ -3986,6 +4158,9 @@ def update_profile_view(request):
 @csrf_exempt
 def view_id_card(request, emp_id):
     employee = get_object_or_404(Employee, id=emp_id)
+    viewer = getattr(request, 'current_user', None)
+    if isinstance(viewer, EmployeeAccount) and viewer.employee_id != emp_id:
+        return unauthorized_response(request, signed_in=True)
     if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json' or request.GET.get('format') == 'json':
         return JsonResponse({
             'employee': {
@@ -3999,6 +4174,7 @@ def view_id_card(request, emp_id):
                 'emp_type': employee.emp_type or 'Normal',
                 'status': employee.status or 'Active',
                 'blood_group': employee.blood_group or '',
+                'date_of_birth': employee.date_of_birth.isoformat() if employee.date_of_birth else '',
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'has_photo': bool(employee.profile_pic_data),
                 'avatar_url': get_employee_avatar_base64(employee) or f"/employee/{employee.id}/avatar",
@@ -4202,6 +4378,7 @@ def get_analyst_coverage(request, symbol):
 
 @csrf_exempt
 @require_POST
+@rate_limit('ai', 20, 3600, by='user')
 def rephrase_text(request):
     try:
         data = json.loads(request.body)
@@ -5034,6 +5211,7 @@ def api_update_employee_role_access(request, emp_id):
 # ─────────────── TENURE & INTERNSHIP NOTIFICATIONS ───────────────
 
 @csrf_exempt
+@hr_required
 def api_tenure_notifications(request):
     """
     Returns employees/interns whose tenure is ending soon (within 30 days)

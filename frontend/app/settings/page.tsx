@@ -7,8 +7,47 @@ import Link from 'next/link';
 import { Building, Mail, Paperclip, Save, Upload, CheckCircle2, Info, Lock, ExternalLink, Image as ImageIcon, FileText, FileCheck } from 'lucide-react';
 import { api, getApiUrl } from '@/lib/api';
 
+type RoleDetail = { intro: string; responsibilities: string[] };
+const EMPTY_ROLE_DETAIL: RoleDetail = { intro: '', responsibilities: [] };
+
+function RoleJdDetail({ roleName, jd, onEdit, compact = false }: { roleName: string; jd: RoleDetail; onEdit: () => void; compact?: boolean }) {
+  const empty = !jd.intro && jd.responsibilities.length === 0;
+  return (
+    <div className="role-jd-swap space-y-3 text-xs text-[var(--text2)]">
+      {!compact && (
+        <div>
+          <div className="text-[0.65rem] font-bold uppercase tracking-wide text-[var(--text3)]">Job description</div>
+          <h3 className="mt-1 text-sm font-bold text-[var(--text)] leading-snug">{roleName}</h3>
+        </div>
+      )}
+      {empty ? (
+        <p className="text-[var(--text3)]">No job description yet.</p>
+      ) : (
+        <>
+          {/* Compact (under the card) skips the summary: the card already shows it. */}
+          {jd.intro && !compact && <p className="font-medium text-[var(--text)] leading-relaxed">{jd.intro}</p>}
+          {jd.responsibilities.length > 0 && (
+            <div>
+              <div className="text-[0.65rem] font-bold uppercase tracking-wide text-[var(--text3)] mb-1.5">Core responsibilities</div>
+              <ul className="list-disc pl-4 space-y-1 leading-snug">
+                {jd.responsibilities.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      <button type="button" onClick={onEdit} className="text-xs font-bold text-[var(--accent)] hover:underline flex items-center gap-1.5">
+        <i className="fas fa-pencil-alt text-[0.65rem]" aria-hidden="true"></i>
+        <span>{empty ? 'Add job description' : 'Edit job description'}</span>
+      </button>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'company' | 'email' | 'documents' | 'masterData'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'email' | 'documents' | 'masterData' | 'hrAdmins'>('company');
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Company State
@@ -35,6 +74,12 @@ export default function SettingsPage() {
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [editingRoleIndex, setEditingRoleIndex] = useState<number | null>(null);
   const [roleInput, setRoleInput] = useState('');
+  // Job description per role: summary paragraph + "Key Roles & Responsibilities" bullets
+  const [roleDetails, setRoleDetails] = useState<Record<string, RoleDetail>>({});
+  const [roleIntroInput, setRoleIntroInput] = useState('');
+  const [roleRespInput, setRoleRespInput] = useState<string[]>(['']);
+  const [openJdRole, setOpenJdRole] = useState<string | null>(null);
+
 
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [editingDeptIndex, setEditingDeptIndex] = useState<number | null>(null);
@@ -53,11 +98,20 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
+  // HR Admins tab: a signed-in HR creates another HR admin (public sign-up is closed).
+  const [hrName, setHrName] = useState('');
+  const [hrEmail, setHrEmail] = useState('');
+  const [hrDesignation, setHrDesignation] = useState('HR Manager');
+  const [hrPassword, setHrPassword] = useState('');
+  const [creatingHr, setCreatingHr] = useState(false);
+  const [hrError, setHrError] = useState('');
+
   const fetchMasterData = async () => {
     try {
       const res = await api.get('/api/master-data');
       if (res.data) {
         if (res.data.roles) setRoles(res.data.roles);
+        if (res.data.role_details) setRoleDetails(res.data.role_details);
         if (res.data.departments) setDepartments(res.data.departments);
         if (res.data.durations) setDurations(res.data.durations);
       }
@@ -99,12 +153,13 @@ export default function SettingsPage() {
     fetchMasterData();
   }, []);
 
-  const saveMasterDataPayload = async (payload: { roles?: string[]; departments?: string[]; durations?: any[] }) => {
+  const saveMasterDataPayload = async (payload: { roles?: string[]; role_details?: Record<string, RoleDetail>; departments?: string[]; durations?: any[] }) => {
     setLoading(true);
     try {
       const res = await api.post('/api/settings/master-data', payload);
       if (res.data?.success) {
         if (res.data.roles) setRoles(res.data.roles);
+        if (res.data.role_details) setRoleDetails(res.data.role_details);
         if (res.data.departments) setDepartments(res.data.departments);
         if (res.data.durations) setDurations(res.data.durations);
         setSaveSuccessMsg('Master data updated successfully!');
@@ -121,14 +176,32 @@ export default function SettingsPage() {
   const openAddRole = () => {
     setEditingRoleIndex(null);
     setRoleInput('');
+    setRoleIntroInput('');
+    setRoleRespInput(['']);
     setShowRoleModal(true);
   };
 
   const openEditRole = (index: number) => {
+    const detail = roleDetails[roles[index]] || EMPTY_ROLE_DETAIL;
     setEditingRoleIndex(index);
     setRoleInput(roles[index] || '');
+    setRoleIntroInput(detail.intro);
+    setRoleRespInput(detail.responsibilities.length ? [...detail.responsibilities] : ['']);
     setShowRoleModal(true);
   };
+
+  const updateResp = (i: number, value: string) =>
+    setRoleRespInput((list) => list.map((item, idx) => (idx === i ? value : item)));
+  const removeResp = (i: number) =>
+    setRoleRespInput((list) => (list.length > 1 ? list.filter((_, idx) => idx !== i) : ['']));
+  const moveResp = (i: number, dir: -1 | 1) =>
+    setRoleRespInput((list) => {
+      const j = i + dir;
+      if (j < 0 || j >= list.length) return list;
+      const next = [...list];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
 
   const handleSaveRole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,9 +217,20 @@ export default function SettingsPage() {
       }
       newRoles.push(trimmed);
     }
+    const detail: RoleDetail = {
+      intro: roleIntroInput.trim(),
+      responsibilities: roleRespInput.map((r) => r.trim()).filter(Boolean),
+    };
+    const oldName = editingRoleIndex !== null ? roles[editingRoleIndex] : null;
     setRoles(newRoles);
+    setRoleDetails((prev) => {
+      const next = { ...prev, [trimmed]: detail };
+      if (oldName && oldName !== trimmed) delete next[oldName];
+      return next;
+    });
+    if (oldName && openJdRole === oldName) setOpenJdRole(trimmed);
     setShowRoleModal(false);
-    await saveMasterDataPayload({ roles: newRoles });
+    await saveMasterDataPayload({ roles: newRoles, role_details: { [trimmed]: detail } });
   };
 
   const handleDeleteRole = async (index: number) => {
@@ -246,6 +330,24 @@ export default function SettingsPage() {
     await saveMasterDataPayload({ durations: newDurs });
   };
 
+  const handleCreateHr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHrError('');
+    setCreatingHr(true);
+    try {
+      const res = await api.post('/api/hr/create', {
+        name: hrName, email: hrEmail, designation: hrDesignation, password: hrPassword,
+      });
+      setSaveSuccessMsg(res.data?.message || 'HR admin account created.');
+      setTimeout(() => setSaveSuccessMsg(''), 6000);
+      setHrName(''); setHrEmail(''); setHrDesignation('HR Manager'); setHrPassword('');
+    } catch (err: any) {
+      setHrError(err.response?.data?.message || 'Could not create the HR admin. Please try again.');
+    } finally {
+      setCreatingHr(false);
+    }
+  };
+
   const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -335,7 +437,7 @@ export default function SettingsPage() {
       <div className="flex-1 flex flex-col min-w-0">
         <Header title="Settings" onMenuClick={() => setMobileOpen(true)} />
 
-        <main className="p-4 sm:p-8 flex-1 overflow-y-auto space-y-6 max-w-5xl w-full">
+        <main className={`p-4 sm:p-8 flex-1 overflow-y-auto space-y-6 w-full ${activeTab === 'masterData' ? 'max-w-5xl xl:max-w-[calc(64rem+364px)]' : 'max-w-5xl'}`}>
           {/* Page Header */}
           <div>
             <h1 className="text-2xl font-extrabold text-[var(--text)] tracking-tight font-['Plus_Jakarta_Sans']">
@@ -403,6 +505,18 @@ export default function SettingsPage() {
             >
               <span className="text-sm">👥</span>
               <span>Roles, Depts & Durations</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('hrAdmins')}
+              className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                activeTab === 'hrAdmins'
+                  ? 'bg-[var(--toggle-active)] text-[var(--text)] shadow-sm'
+                  : 'text-[var(--text3)] hover:text-[var(--text)]'
+              }`}
+            >
+              <span className="text-sm">🔑</span>
+              <span>HR Admins</span>
             </button>
           </div>
 
@@ -721,9 +835,10 @@ export default function SettingsPage() {
 
           {/* ────────── 4. MASTER DATA (ROLES, DEPTS & DURATIONS) TAB ────────── */}
           {activeTab === 'masterData' && (
-            <div className="space-y-6">
+            <div className="space-y-6 xl:[&>*:not(:first-child)]:mr-[364px]">
               
-              {/* 1. ROLES MANAGEMENT CARD */}
+              {/* 1. ROLES MANAGEMENT CARD + job description panel (right-hand column on wide screens) */}
+              <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-6 xl:items-start">
               <div className="stat-card p-6 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
                   <div>
@@ -765,19 +880,32 @@ export default function SettingsPage() {
                     .filter((r) => !roleSearch || r.toLowerCase().includes(roleSearch.toLowerCase()))
                     .map((roleName, idx) => {
                       const actualIdx = roles.indexOf(roleName);
+                      const jd = roleDetails[roleName] || EMPTY_ROLE_DETAIL;
+                      const selected = openJdRole === roleName;
                       return (
                         <div
                           key={actualIdx}
-                          className="flex items-center justify-between p-3 rounded-xl border border-[var(--border)] bg-[var(--surface2)] hover:border-[var(--accent)]/40 transition group"
+                          className={`rounded-xl border transition ${selected ? 'md:col-span-2 xl:col-span-1 border-[var(--accent)]/50 bg-[var(--accent)]/[0.06]' : 'border-[var(--border)] bg-[var(--surface2)] hover:border-[var(--accent)]/40'}`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                            <span className="w-6 h-6 rounded-lg bg-[var(--bg3)] text-[var(--text3)] flex items-center justify-center text-[0.65rem] font-bold flex-shrink-0">
+                        <div className="flex items-start justify-between gap-2 p-3">
+                          <button
+                            type="button"
+                            onClick={() => setOpenJdRole(selected ? null : roleName)}
+                            aria-pressed={selected}
+                            className="flex items-start gap-2.5 min-w-0 flex-1 text-left rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          >
+                            <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[0.65rem] font-bold flex-shrink-0 ${selected ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg3)] text-[var(--text3)]'}`}>
                               {actualIdx + 1}
                             </span>
-                            <span className="text-xs font-semibold text-[var(--text)] truncate" title={roleName}>
-                              {roleName}
+                            <span className="min-w-0 pt-0.5">
+                              <span className="block text-xs font-semibold text-[var(--text)] truncate" title={roleName}>
+                                {roleName}
+                              </span>
+                              <span className={`block mt-0.5 text-[0.7rem] leading-snug truncate ${jd.intro ? 'text-[var(--text3)]' : 'text-[var(--text3)] italic'}`}>
+                                {jd.intro || 'No job description yet'}
+                              </span>
                             </span>
-                          </div>
+                          </button>
                           <div className="flex items-center gap-1.5 flex-shrink-0">
                             <button
                               type="button"
@@ -797,9 +925,28 @@ export default function SettingsPage() {
                             </button>
                           </div>
                         </div>
+                        {selected && (
+                          <div className="xl:hidden px-4 pb-4 pt-3 border-t border-[var(--border)]">
+                            <RoleJdDetail key={roleName} roleName={roleName} jd={jd} onEdit={() => openEditRole(actualIdx)} compact />
+                          </div>
+                        )}
+                        </div>
                       );
                     })}
                 </div>
+              </div>
+
+              {/* Nothing selected → no panel (clicking the selected role again deselects it). */}
+              {openJdRole && roles.includes(openJdRole) && (
+                <aside aria-label="Job description" className="hidden xl:block sticky top-6 stat-card p-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm">
+                  <RoleJdDetail
+                    key={openJdRole}
+                    roleName={openJdRole}
+                    jd={roleDetails[openJdRole] || EMPTY_ROLE_DETAIL}
+                    onEdit={() => openEditRole(roles.indexOf(openJdRole))}
+                  />
+                </aside>
+              )}
               </div>
 
               {/* 2. DEPARTMENTS MANAGEMENT CARD */}
@@ -959,7 +1106,7 @@ export default function SettingsPage() {
           {/* 1. Add/Edit Role Modal */}
           {showRoleModal && (
             <div className="modal-backdrop open" style={{ zIndex: 250 }}>
-              <div className="modal" style={{ maxWidth: '480px', width: '92%' }}>
+              <div className="modal" style={{ maxWidth: '640px', width: '92%' }}>
                 <div className="modal-title">
                   <i className="fas fa-briefcase text-accent"></i>
                   <span>{editingRoleIndex !== null ? 'Edit Role' : 'Add New Role'}</span>
@@ -979,6 +1126,57 @@ export default function SettingsPage() {
                       autoFocus
                     />
                   </div>
+                  <div>
+                    <label htmlFor="role-jd-intro" className="block text-xs font-semibold text-[var(--text3)] mb-1">
+                      One-line summary
+                    </label>
+                    <input
+                      id="role-jd-intro"
+                      type="text"
+                      maxLength={120}
+                      value={roleIntroInput}
+                      onChange={(e) => setRoleIntroInput(e.target.value)}
+                      placeholder="e.g. Builds web tools and automations for internal teams."
+                      className="form-control text-sm w-full"
+                    />
+                  </div>
+                  <fieldset>
+                    <legend className="block text-xs font-semibold text-[var(--text3)] mb-1">
+                      Core responsibilities <span className="font-normal">(a few words each)</span>
+                    </legend>
+                    <ol className="space-y-2">
+                      {roleRespInput.map((item, i) => (
+                        <li key={i} className="flex items-center gap-1.5">
+                          <span className="w-5 text-[0.7rem] font-bold text-[var(--text3)] text-right flex-shrink-0" aria-hidden="true">{i + 1}.</span>
+                          <input
+                            type="text"
+                            value={item}
+                            onChange={(e) => updateResp(i, e.target.value)}
+                            aria-label={`Responsibility ${i + 1}`}
+                            placeholder="e.g. Code reviews"
+                            className="form-control text-sm flex-1 min-w-0"
+                          />
+                          <button type="button" onClick={() => moveResp(i, -1)} disabled={i === 0} aria-label={`Move responsibility ${i + 1} up`}
+                            className="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[var(--text2)] flex items-center justify-center flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed">
+                            <i className="fas fa-arrow-up text-[0.65rem]" aria-hidden="true"></i>
+                          </button>
+                          <button type="button" onClick={() => moveResp(i, 1)} disabled={i === roleRespInput.length - 1} aria-label={`Move responsibility ${i + 1} down`}
+                            className="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[var(--text2)] flex items-center justify-center flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed">
+                            <i className="fas fa-arrow-down text-[0.65rem]" aria-hidden="true"></i>
+                          </button>
+                          <button type="button" onClick={() => removeResp(i)} aria-label={`Remove responsibility ${i + 1}`}
+                            className="w-7 h-7 rounded-lg border border-red-500/20 bg-red-500/10 hover:bg-red-500/20 text-red-500 flex items-center justify-center flex-shrink-0">
+                            <i className="fas fa-times text-[0.7rem]" aria-hidden="true"></i>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                    <button type="button" onClick={() => setRoleRespInput((list) => [...list, ''])}
+                      className="mt-2 text-xs font-bold text-[var(--accent)] hover:underline flex items-center gap-1.5">
+                      <i className="fas fa-plus text-[0.65rem]" aria-hidden="true"></i>
+                      <span>Add responsibility</span>
+                    </button>
+                  </fieldset>
                   <div className="modal-actions">
                     <button
                       type="button"
@@ -1102,6 +1300,43 @@ export default function SettingsPage() {
                 </form>
               </div>
             </div>
+          )}
+
+          {/* ────────── 5. HR ADMINS TAB ────────── */}
+          {activeTab === 'hrAdmins' && (
+            <form onSubmit={handleCreateHr} className="stat-card p-6 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm max-w-xl">
+              <div className="font-bold text-sm text-[var(--text)] border-b border-[var(--border)] pb-3">
+                Add an HR admin
+              </div>
+              <p className="text-xs text-[var(--text3)]">
+                HR admins can no longer sign themselves up. Create the account here, then share the starting password with them securely and ask them to change it after signing in.
+              </p>
+              <div>
+                <label htmlFor="hr-name" className="block text-xs font-semibold text-[var(--text3)] mb-1">Full name</label>
+                <input id="hr-name" type="text" value={hrName} onChange={(e) => setHrName(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              <div>
+                <label htmlFor="hr-email" className="block text-xs font-semibold text-[var(--text3)] mb-1">Work email</label>
+                <input id="hr-email" type="email" value={hrEmail} onChange={(e) => setHrEmail(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              <div>
+                <label htmlFor="hr-designation" className="block text-xs font-semibold text-[var(--text3)] mb-1">Designation</label>
+                <input id="hr-designation" type="text" value={hrDesignation} onChange={(e) => setHrDesignation(e.target.value)} className="form-control text-sm w-full" />
+              </div>
+              <div>
+                <label htmlFor="hr-password" className="block text-xs font-semibold text-[var(--text3)] mb-1">Starting password (at least 8 characters)</label>
+                <input id="hr-password" type="password" autoComplete="new-password" minLength={8} value={hrPassword} onChange={(e) => setHrPassword(e.target.value)} className="form-control text-sm w-full" required />
+              </div>
+              {hrError && (
+                <p role="alert" className="text-xs font-semibold text-red-700 [[data-theme=dark]_&]:text-red-300">{hrError}</p>
+              )}
+              <div className="flex justify-end">
+                <button type="submit" disabled={creatingHr} className="btn btn-primary font-bold">
+                  <Save className="w-4 h-4" />
+                  <span>{creatingHr ? 'Creating…' : 'Create HR admin'}</span>
+                </button>
+              </div>
+            </form>
           )}
 
         </main>

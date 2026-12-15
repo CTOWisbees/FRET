@@ -19,6 +19,7 @@ export default function EditEmployeePage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [gender, setGender] = useState('female');
   const [status, setStatus] = useState('Active');
   const [department, setDepartment] = useState('');
@@ -101,6 +102,7 @@ export default function EditEmployeePage() {
           setName(emp.name || '');
           setEmail(emp.email || '');
           setPhone(emp.phone || '');
+          setDateOfBirth(emp.date_of_birth || '');
           setGender(emp.gender ? String(emp.gender).toLowerCase() : 'female');
           setStatus(emp.status || 'Active');
           setDepartment(emp.department || 'Engineering');
@@ -128,6 +130,7 @@ export default function EditEmployeePage() {
         name,
         email,
         phone,
+        date_of_birth: dateOfBirth,
         gender: gender.toLowerCase(),
         status,
         department,
@@ -209,6 +212,17 @@ export default function EditEmployeePage() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98765 43210"
+                    className="form-control text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-dob" className="block text-xs font-semibold text-[var(--text3)] mb-1">Date of Birth</label>
+                  <input
+                    id="edit-dob"
+                    type="date"
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
                     className="form-control text-sm"
                   />
                 </div>
