@@ -16,6 +16,8 @@ class HR(models.Model):
     personal_email = models.CharField(max_length=120, null=True, blank=True)
     last_birthday_wish_year = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+    # The super HR is the only one who can add HR admins. Everyone else is a plain HR.
+    is_super = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'hr'
