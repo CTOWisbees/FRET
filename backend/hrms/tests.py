@@ -164,19 +164,81 @@ class RoleJobDescriptionTests(TestCase):
         self.assertEqual(res.status_code, 200)
         return res.json()
 
-    def test_roles_with_an_offer_letter_jd_start_with_a_brief_reworded_version(self):
+    def test_settings_jd_for_offer_letter_roles_starts_as_the_exact_letter_text(self):
         from pdf_generator import ROLE_DATA
         details = self.get()['role_details']
         for role, letter in ROLE_DATA.items():
-            jd = details[role]
-            self.assertTrue(jd['intro'], role)
-            self.assertLessEqual(len(jd['intro']), 90, role)
-            self.assertTrue(jd['responsibilities'], role)
-            self.assertLessEqual(len(jd['responsibilities']), len(letter['responsibilities']), role)
-            for item in jd['responsibilities']:
-                self.assertLessEqual(len(item.split()), 6, (role, item))
-                self.assertNotIn(item, letter['responsibilities'], (role, item))
-        self.assertNotEqual(details[self.IT]['intro'], ROLE_DATA[self.IT]['intro'])
+            self.assertEqual(details[role]['intro'], letter['intro'], role)
+            self.assertEqual(details[role]['responsibilities'], letter['responsibilities'], role)
+
+    def _employee(self):
+        return Employee.objects.create(name='Aarav Sharma', email='aarav.jd@example.com', designation=self.IT)
+
+    def test_an_edit_in_settings_reaches_a_new_offer_letter(self):
+        from hrms.utils import _default_full_letter_text
+        from pdf_generator import ROLE_DATA
+        roles = self.get()['roles']
+        self.save({'roles': roles, 'role_details': {
+            self.IT: {'intro': 'Edited intro for the role.', 'responsibilities': ['Edited duty one', 'Edited duty two']},
+        }})
+        text = _default_full_letter_text(self._employee(), self.IT, self.IT)
+        self.assertIn('Edited intro for the role.', text)
+        self.assertIn('- Edited duty one', text)
+        self.assertIn('- Edited duty two', text)
+        self.assertNotIn(ROLE_DATA[self.IT]['responsibilities'][0], text)
+
+    def test_unedited_role_gives_the_same_letter_text_as_before(self):
+        from hrms.utils import _default_full_letter_text
+        from pdf_generator import ROLE_DATA
+        text = _default_full_letter_text(self._employee(), self.IT, self.IT)
+        self.assertIn(ROLE_DATA[self.IT]['intro'], text)
+        for item in ROLE_DATA[self.IT]['responsibilities']:
+            self.assertIn(f'- {item}', text)
+
+    def test_a_draft_saved_before_the_edit_keeps_its_text(self):
+        from hrms.models import OfferLetterDraft
+        from hrms.utils import _default_full_letter_text, _upsert_offer_draft
+        emp = self._employee()
+        before = _default_full_letter_text(emp, self.IT, self.IT)
+        _upsert_offer_draft(emp, self.IT, self.IT, before, 'email body', offer_type='Intern')
+        self.save({'roles': self.get()['roles'], 'role_details': {
+            self.IT: {'intro': 'Edited intro for the role.', 'responsibilities': ['Edited duty one']},
+        }})
+        self.assertEqual(OfferLetterDraft.objects.get(employee_id=emp.id).full_letter_text, before)
+
+    def test_a_renamed_role_keeps_its_jd_in_the_letter(self):
+        from hrms.utils import _default_full_letter_text
+        roles = self.get()['roles']
+        renamed = [('Web Developer Intern' if r == self.IT else r) for r in roles]
+        self.save({'roles': renamed, 'role_details': {
+            'Web Developer Intern': {'intro': 'Moved intro.', 'responsibilities': ['Moved duty']},
+        }})
+        text = _default_full_letter_text(self._employee(), 'Web Developer Intern', 'Web Developer Intern')
+        self.assertIn('Moved intro.', text)
+        self.assertIn('- Moved duty', text)
+
+    def test_a_custom_role_outside_settings_uses_the_generic_template(self):
+        from hrms.utils import _default_full_letter_text
+        from pdf_generator import GENERIC_ROLE_TEMPLATE
+        text = _default_full_letter_text(self._employee(), '__other__', 'Custom Role')
+        self.assertIn(GENERIC_ROLE_TEMPLATE['intro'], text)
+
+    def test_offer_preview_and_role_info_use_the_settings_jd(self):
+        self.save({'roles': self.get()['roles'], 'role_details': {
+            self.IT: {'intro': 'Edited intro for the role.', 'responsibilities': ['Edited duty one']},
+        }})
+        auth = {'HTTP_AUTHORIZATION': f'Bearer hr:{self.hr.id}', 'HTTP_ACCEPT': 'application/json'}
+        emp = self._employee()
+        preview = self.client.get('/api/offer-preview', {'emp_id': emp.id, 'role': self.IT}, **auth)
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn('Edited intro for the role.', preview.content.decode())
+        info = self.client.get('/api/role-info', {'role': self.IT}, **auth).json()
+        self.assertEqual(info['responsibilities'], ['Edited duty one'])
+
+    def test_certificates_keep_the_built_in_text(self):
+        import inspect
+        import pdf_generator
+        self.assertIn('ROLE_DATA.get(emp_role_key)', inspect.getsource(pdf_generator.generate_experience_letter_pdf))
 
     def test_roles_without_an_offer_letter_jd_start_empty(self):
         from hrms.utils import ROLE_JD_DEFAULTS

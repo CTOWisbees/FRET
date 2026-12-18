@@ -39,7 +39,7 @@ from hrms.utils import (
     _purge_expired_research_reports, _research_report_or_403,
     _yahoo_quote_summary, _raw, _yahoo_fundamentals_timeseries, HEADERS,
     get_master_roles, get_master_departments, get_master_durations,
-    get_role_details, save_role_details,
+    get_role_details, save_role_details, get_offer_role_info,
     normalize_indian_phone, parse_date_of_birth,
     end_of_day, is_shift_active, effective_check_out
 )
@@ -3096,9 +3096,10 @@ def api_employee(request, emp_id):
 def api_role_info(request):
     role = request.GET.get('role', '')
     info = ROLE_DATA.get(role, {})
+    jd = get_role_details([role]).get(role) or {}
     return JsonResponse({
         'department': info.get('department', ''),
-        'responsibilities': info.get('responsibilities', []),
+        'responsibilities': jd.get('responsibilities') or info.get('responsibilities', []),
         'requirements': info.get('requirements', []),
     })
 
@@ -4689,7 +4690,7 @@ def api_offer_preview(request):
     emp_id = request.GET.get('emp_id')
     role_key = request.GET.get('role')
     emp = get_object_or_404(Employee, id=emp_id)
-    role_info = ROLE_DATA.get(role_key, {})
+    role_info = get_offer_role_info(role_key) if role_key in ROLE_DATA or role_key in get_master_roles() else {}
 
     start_str = emp.joining_date.strftime('%d %B %Y') if emp.joining_date else '___'
     end_str = emp.end_date.strftime('%d %B %Y') if emp.end_date else '___'
