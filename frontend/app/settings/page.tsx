@@ -28,7 +28,7 @@ function RoleJdDetail({ roleName, jd, onEdit, compact = false }: { roleName: str
           {jd.intro && !compact && <p className="font-medium text-[var(--text)] leading-relaxed">{jd.intro}</p>}
           {jd.responsibilities.length > 0 && (
             <div>
-              <div className="text-[0.65rem] font-bold uppercase tracking-wide text-[var(--text3)] mb-1.5">Core responsibilities</div>
+              <div className="text-[0.65rem] font-bold uppercase tracking-wide text-[var(--text3)] mb-1.5">Responsibilities</div>
               <ul className="list-disc pl-4 space-y-1 leading-snug">
                 {jd.responsibilities.map((item, i) => (
                   <li key={i}>{item}</li>
@@ -1128,33 +1128,33 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <label htmlFor="role-jd-intro" className="block text-xs font-semibold text-[var(--text3)] mb-1">
-                      One-line summary
+                      Introduction <span className="font-normal">(used in the offer letter)</span>
                     </label>
-                    <input
+                    <textarea
                       id="role-jd-intro"
-                      type="text"
-                      maxLength={120}
+                      rows={4}
+                      maxLength={1000}
                       value={roleIntroInput}
                       onChange={(e) => setRoleIntroInput(e.target.value)}
-                      placeholder="e.g. Builds web tools and automations for internal teams."
-                      className="form-control text-sm w-full"
+                      placeholder="e.g. This internship is designed to give hands-on exposure to ..."
+                      className="form-control text-sm w-full resize-y"
                     />
                   </div>
                   <fieldset>
                     <legend className="block text-xs font-semibold text-[var(--text3)] mb-1">
-                      Core responsibilities <span className="font-normal">(a few words each)</span>
+                      Responsibilities <span className="font-normal">(used in the offer letter)</span>
                     </legend>
                     <ol className="space-y-2">
                       {roleRespInput.map((item, i) => (
-                        <li key={i} className="flex items-center gap-1.5">
-                          <span className="w-5 text-[0.7rem] font-bold text-[var(--text3)] text-right flex-shrink-0" aria-hidden="true">{i + 1}.</span>
-                          <input
-                            type="text"
+                        <li key={i} className="flex items-start gap-1.5">
+                          <span className="w-5 pt-2 text-[0.7rem] font-bold text-[var(--text3)] text-right flex-shrink-0" aria-hidden="true">{i + 1}.</span>
+                          <textarea
+                            rows={2}
                             value={item}
                             onChange={(e) => updateResp(i, e.target.value)}
                             aria-label={`Responsibility ${i + 1}`}
-                            placeholder="e.g. Code reviews"
-                            className="form-control text-sm flex-1 min-w-0"
+                            placeholder="e.g. Assist with code reviews and testing."
+                            className="form-control text-sm flex-1 min-w-0 resize-y"
                           />
                           <button type="button" onClick={() => moveResp(i, -1)} disabled={i === 0} aria-label={`Move responsibility ${i + 1} up`}
                             className="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)] text-[var(--text2)] flex items-center justify-center flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed">

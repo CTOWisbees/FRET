@@ -174,10 +174,6 @@ DEFAULT_MASTER_ROLES = [
     "Finance Content Writer Intern",
     "Wealth Management Intern",
     "Research and Content Analyst Intern",
-    "Software Engineer",
-    "Senior Lead Engineer",
-    "Financial Controller",
-    "Marketing Lead"
 ]
 
 DEFAULT_MASTER_DEPARTMENTS = [
@@ -221,88 +217,20 @@ def get_master_roles():
             pass
     return DEFAULT_MASTER_ROLES
 
-# Starting JD shown in Settings → Roles until HR edits it: a one-line summary and brief core
-# responsibilities, reworded from each role's offer letter JD (ROLE_DATA in pdf_generator.py).
-# Only the role-specific points are kept; the conduct points every role repeats
-# (confidentiality, teamwork, timely reporting) are left out. Roles without a JD start empty.
+# Starting JD shown in Settings → Roles until HR edits it. The roles that have an offer letter
+# (ROLE_DATA in pdf_generator.py) start with that letter's exact intro and responsibilities, so
+# Settings and the letter say the same thing. The offer letter reads the Settings JD from here on
+# (see get_offer_role_info), so an edit in Settings changes new letters. Roles without a letter
+# text start with the short entries below, or empty.
 ROLE_JD_DEFAULTS = {
-    "IT Intern – Web & Automation Developer": {
-        "intro": "Hands-on web development, automation and AI work on internal WisBees tools.",
-        "responsibilities": ["Build web apps, dashboards and APIs", "Create automation and workflow tools",
-                             "Prototype AI apps (LLM, RAG)", "Test, debug and improve performance",
-                             "Write technical documentation", "Research new technologies"],
-    },
-    "Equity Research Intern": {
-        "intro": "Hands-on equity research, financial analysis and investment evaluation.",
-        "responsibilities": ["Analyse listed stocks across sectors", "Write sector and company reports",
-                             "Track markets, macros and regulations", "Support financial models and valuations",
-                             "Verify data from filings and reports", "Summarise earnings and management calls"],
-    },
-    "HR Intern": {
-        "intro": "Hands-on recruitment, onboarding, HR operations and employee engagement.",
-        "responsibilities": ["Source, screen and schedule candidates", "Onboarding, documentation and records",
-                             "Maintain HR databases and reports", "Coordinate engagement and internship programs",
-                             "Support HR policies and processes"],
-    },
-    "Legal, Secretarial and Compliance Intern": {
-        "intro": "Practical corporate law, secretarial and SEBI compliance work.",
-        "responsibilities": ["Share transfers and corporate documents", "Partnership, LLP and company registrations",
-                             "SEBI Investment Adviser compliance", "Compliance calendar and deadlines",
-                             "SCORES complaints and registers", "Client KYC and agreements",
-                             "Track SEBI and IAASB circulars", "Board resolutions and minutes",
-                             "Draft contracts, NDAs and MOUs", "Director appointment and resignation filings",
-                             "Legal support to Founder's Office"],
-    },
-    "Digital Marketing Intern": {
-        "intro": "Hands-on social media, content, campaigns and brand building.",
-        "responsibilities": ["Create social and web content", "SEO, email and online promotions",
-                             "Manage social accounts and metrics", "Market and competitor research",
-                             "Design marketing materials", "Events, leads and brand awareness",
-                             "Marketing reports and campaign records"],
-    },
-    "Finance Content Writer Intern": {
-        "intro": "Writing clear finance content for investors, students and readers.",
-        "responsibilities": ["Write finance articles, blogs, newsletters", "Simplify complex financial concepts",
-                             "Prepare financial literacy materials", "Research market and economic trends",
-                             "Plan and proofread content", "Keep content accurate and compliant"],
-    },
-    "Wealth Management Intern": {
-        "intro": "Hands-on financial planning, investment products and client portfolio work.",
-        "responsibilities": ["Research funds, stocks, bonds, PMS, AIFs", "Portfolio and asset allocation reviews",
-                             "Prepare client investment reports", "Market and economic research",
-                             "Financial planning presentations", "Client onboarding and documentation",
-                             "Investor awareness content", "Maintain wealth management records"],
-    },
-    "Research and Content Analyst Intern": {
-        "intro": "Researching markets and turning finance into clear investor content.",
-        "responsibilities": ["Data-driven research articles", "Articles, newsletters and market updates",
-                             "Simplify complex financial concepts", "SEO content for web and email",
-                             "Research trending financial topics", "Keep content accurate and compliant"],
-    },
-    "Software Engineer": {
-        "intro": "Full-stack software engineering for internal WisBees platforms and client tools.",
-        "responsibilities": ["Design and build scalable web APIs", "Develop responsive frontend interfaces",
-                             "Write clean, tested and maintainable code", "Collaborate on architecture and code reviews"],
-    },
-    "Senior Lead Engineer": {
-        "intro": "Technical leadership, system architecture and mentoring across engineering teams.",
-        "responsibilities": ["Architect core backend and frontend systems", "Lead code reviews and engineering standards",
-                             "Mentor developers and guide delivery", "Drive reliability, security and performance"],
-    },
-    "Financial Controller": {
-        "intro": "Financial governance, reporting, budgeting and regulatory compliance oversight.",
-        "responsibilities": ["Manage financial statements and audits", "Oversee budgeting and cash-flow planning",
-                             "Ensure tax and statutory compliance", "Partner with leadership on financial strategy"],
+    **{
+        role: {'intro': letter['intro'], 'responsibilities': list(letter['responsibilities'])}
+        for role, letter in ROLE_DATA.items()
     },
     "Equity Research Trainee": {
         "intro": "Structured training in equity valuation, sector analysis and research reporting.",
         "responsibilities": ["Track listed companies and market news", "Assist with financial models and ratios",
                              "Draft company notes and earnings summaries", "Verify data from filings and annual reports"],
-    },
-    "Marketing Lead": {
-        "intro": "Leading brand growth, digital campaigns and multi-channel acquisition strategy.",
-        "responsibilities": ["Own marketing strategy and campaign execution", "Manage social, content and SEO channels",
-                             "Track conversion metrics and ROI", "Coordinate launches and brand partnerships"],
     },
 }
 
@@ -353,6 +281,19 @@ def get_role_details(roles=None):
     return details
 
 
+def get_offer_role_info(role_key):
+    """The intro and responsibilities an offer letter uses for a role.
+    Settings JD first, then the built-in letter text, then the generic template (for custom roles)."""
+    fallback = ROLE_DATA.get(role_key, GENERIC_ROLE_TEMPLATE)
+    if not role_key or role_key == '__other__':
+        return fallback
+    jd = get_role_details([role_key]).get(role_key) or {}
+    return {
+        'intro': jd.get('intro') or fallback.get('intro', ''),
+        'responsibilities': jd.get('responsibilities') or fallback.get('responsibilities', []),
+    }
+
+
 def save_role_details(settings, role_details, roles):
     """Merge incoming JDs over the saved ones, keeping only current roles (a deleted role's JD is dropped)."""
     if not isinstance(role_details, dict):
@@ -390,7 +331,7 @@ def get_master_durations():
     return DEFAULT_MASTER_DURATIONS
 
 def _default_full_letter_text(emp, role_key, role_title, offer_type='Intern'):
-    role_info = ROLE_DATA.get(role_key, GENERIC_ROLE_TEMPLATE)
+    role_info = get_offer_role_info(role_key)
     company_name = 'TimeArrow Pvt. Ltd. (WisBees)'
     type_norm = str(offer_type or 'Intern').strip().lower()
 
