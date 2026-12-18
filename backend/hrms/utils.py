@@ -174,10 +174,6 @@ DEFAULT_MASTER_ROLES = [
     "Finance Content Writer Intern",
     "Wealth Management Intern",
     "Research and Content Analyst Intern",
-    "Software Engineer",
-    "Senior Lead Engineer",
-    "Financial Controller",
-    "Marketing Lead"
 ]
 
 DEFAULT_MASTER_DEPARTMENTS = [
@@ -231,30 +227,10 @@ ROLE_JD_DEFAULTS = {
         role: {'intro': letter['intro'], 'responsibilities': list(letter['responsibilities'])}
         for role, letter in ROLE_DATA.items()
     },
-    "Software Engineer": {
-        "intro": "Full-stack software engineering for internal WisBees platforms and client tools.",
-        "responsibilities": ["Design and build scalable web APIs", "Develop responsive frontend interfaces",
-                             "Write clean, tested and maintainable code", "Collaborate on architecture and code reviews"],
-    },
-    "Senior Lead Engineer": {
-        "intro": "Technical leadership, system architecture and mentoring across engineering teams.",
-        "responsibilities": ["Architect core backend and frontend systems", "Lead code reviews and engineering standards",
-                             "Mentor developers and guide delivery", "Drive reliability, security and performance"],
-    },
-    "Financial Controller": {
-        "intro": "Financial governance, reporting, budgeting and regulatory compliance oversight.",
-        "responsibilities": ["Manage financial statements and audits", "Oversee budgeting and cash-flow planning",
-                             "Ensure tax and statutory compliance", "Partner with leadership on financial strategy"],
-    },
     "Equity Research Trainee": {
         "intro": "Structured training in equity valuation, sector analysis and research reporting.",
         "responsibilities": ["Track listed companies and market news", "Assist with financial models and ratios",
                              "Draft company notes and earnings summaries", "Verify data from filings and annual reports"],
-    },
-    "Marketing Lead": {
-        "intro": "Leading brand growth, digital campaigns and multi-channel acquisition strategy.",
-        "responsibilities": ["Own marketing strategy and campaign execution", "Manage social, content and SEO channels",
-                             "Track conversion metrics and ROI", "Coordinate launches and brand partnerships"],
     },
 }
 

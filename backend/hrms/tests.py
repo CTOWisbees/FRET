@@ -253,7 +253,7 @@ class RoleJobDescriptionTests(TestCase):
         self.assertEqual(data['role_details']['Office Manager'], {'intro': '', 'responsibilities': []})
 
     def test_saved_jd_is_returned_and_blank_bullets_dropped(self):
-        roles = self.get()['roles']
+        roles = self.get()['roles'] + ['Software Engineer', 'Marketing Lead']
         data = self.save({'roles': roles, 'role_details': {
             'Software Engineer': {'intro': ' Builds things. ', 'responsibilities': ['Write code', '  ', 'Review PRs']},
         }})
@@ -261,7 +261,7 @@ class RoleJobDescriptionTests(TestCase):
                          {'intro': 'Builds things.', 'responsibilities': ['Write code', 'Review PRs']})
 
     def test_rename_keeps_jd_and_delete_drops_it(self):
-        roles = self.get()['roles']
+        roles = self.get()['roles'] + ['Software Engineer', 'Marketing Lead']
         self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
         renamed = ['Head of Marketing' if r == 'Marketing Lead' else r for r in roles]
         data = self.save({'roles': renamed, 'role_details': {'Head of Marketing': {'intro': 'Leads marketing.', 'responsibilities': ['Plan campaigns']}}})
@@ -272,13 +272,13 @@ class RoleJobDescriptionTests(TestCase):
         self.assertNotIn('Head of Marketing', data['role_details'])
 
     def test_saving_roles_only_does_not_wipe_jds(self):
-        roles = self.get()['roles']
+        roles = self.get()['roles'] + ['Software Engineer', 'Marketing Lead']
         self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
         data = self.save({'departments': ['Engineering']})
         self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
 
     def test_saving_one_role_jd_keeps_other_saved_jds(self):
-        roles = self.get()['roles']
+        roles = self.get()['roles'] + ['Software Engineer', 'Marketing Lead']
         self.save({'roles': roles, 'role_details': {'Software Engineer': {'intro': 'Builds things.', 'responsibilities': []}}})
         data = self.save({'roles': roles, 'role_details': {'Marketing Lead': {'intro': 'Leads marketing.', 'responsibilities': []}}})
         self.assertEqual(data['role_details']['Software Engineer']['intro'], 'Builds things.')
@@ -598,12 +598,12 @@ class ProductionFixesTests(TestCase):
         from hrms.models import CompanySettings
         from hrms.utils import get_role_details, DEFAULT_MASTER_ROLES
         CompanySettings.objects.create(
-            roles_json=json.dumps(['IT Intern - Web & Automation Developer', 'Software Engineer', 'Equity Research Trainee']),
-            role_details_json=json.dumps({'Software Engineer': {'intro': '', 'responsibilities': []}}),
+            roles_json=json.dumps(['IT Intern - Web & Automation Developer', 'Equity Research Intern', 'Equity Research Trainee']),
+            role_details_json=json.dumps({'Equity Research Intern': {'intro': '', 'responsibilities': []}}),
         )
         details = get_role_details()
         self.assertTrue(details['IT Intern - Web & Automation Developer']['intro'])
-        self.assertTrue(details['Software Engineer']['intro'])
+        self.assertTrue(details['Equity Research Intern']['intro'])
         self.assertTrue(details['Equity Research Trainee']['intro'])
         full_details = get_role_details(DEFAULT_MASTER_ROLES)
         for role in DEFAULT_MASTER_ROLES:
