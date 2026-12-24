@@ -1,5 +1,6 @@
 import datetime
 import json
+from unittest import mock
 
 from django.core.cache import cache
 from django.core.management import call_command
@@ -8,7 +9,9 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from hrms.models import HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
+from hrms.announcements import recipient_emails, send_announcement_emails, visible_to
+from hrms.newsletter_views import Throttled
+from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
 
 
 class CheckinCheckoutTests(TestCase):
@@ -864,3 +867,81 @@ class EmployeeDeletionApprovalTests(TestCase):
         res = self.client.get('/api/delete-requests', HTTP_ACCEPT='application/json',
                               HTTP_AUTHORIZATION=f'Bearer emp:{account.id}')
         self.assertIn(res.status_code, (401, 403))
+
+
+class AnnouncementEmailTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='Hema', email='hema@example.com')
+        Employee.objects.all().delete()  # a migration seeds one record
+
+        def person(email, **fields):
+            fields.setdefault('status', 'Active')
+            fields.setdefault('emp_type', 'Full-time')
+            fields.setdefault('department', 'Engineering')
+            return Employee.objects.create(name=email, email=email, **fields)
+
+        self.person = person
+        self.dev = person('dev@example.com')
+        person('intern@example.com', emp_type='Intern', end_date=datetime.date(2020, 1, 1))
+        person('gone@example.com', status='Inactive')
+        person('sales@example.com', department='Sales')
+        person('')
+        person('DEV@example.com')  # a second record for the same person
+
+    def publish(self, hr=None, **body):
+        body = {'title': 'T <b>', 'message': 'M\nnext', 'audience': 'Everyone', 'priority': 'Normal', **body}
+        with mock.patch('hrms.views.start_email_job') as job:
+            res = self.client.post('/announcements', json.dumps(body), content_type='application/json',
+                                   HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{(hr or self.hr).id}')
+        return res, job
+
+    def recipients(self, **fields):
+        return sorted(e.lower() for e in recipient_emails(Announcement(title='t', message='m', **fields)))
+
+    def test_recipients_are_active_one_per_address_and_end_date_is_ignored(self):
+        self.assertEqual(self.recipients(audience='Everyone'), ['dev@example.com', 'intern@example.com', 'sales@example.com'])
+        self.assertEqual(self.recipients(audience='Interns'), ['intern@example.com'])
+        self.assertEqual(self.recipients(audience='Employees'), ['dev@example.com', 'sales@example.com'])
+        self.assertEqual(self.recipients(audience='Department', department='engineering'),
+                         ['dev@example.com', 'intern@example.com'])
+
+    def test_publishing_emails_only_when_asked(self):
+        res, job = self.publish(send_email=True)
+        self.assertEqual(res.status_code, 200)
+        job.assert_called_once_with(Announcement.objects.get().id)
+        res, job = self.publish(send_email=False)
+        job.assert_not_called()
+
+    def test_a_department_announcement_needs_a_department(self):
+        self.assertEqual(self.publish(audience='Department')[0].status_code, 400)
+        self.assertEqual(self.publish(audience='Nobody')[0].status_code, 400)
+        self.assertEqual(self.publish(title='  ')[0].status_code, 400)
+        self.assertFalse(Announcement.objects.exists())
+
+    def test_the_portal_shows_a_department_announcement_to_that_department_only(self):
+        self.publish(audience='Department', department='Sales')
+        self.assertFalse(Announcement.objects.filter(visible_to(self.dev)).exists())
+        self.assertTrue(Announcement.objects.filter(visible_to(Employee.objects.get(email='sales@example.com'))).exists())
+
+    @mock.patch('hrms.announcements.time.sleep')
+    @mock.patch('hrms.announcements.get_graph_token', return_value='token')
+    def test_sending_counts_successes_and_failures_and_escapes_text(self, _token, _sleep):
+        self.publish(send_email=False)
+        ann = Announcement.objects.get()
+        with mock.patch('hrms.newsletter_views._send_one', side_effect=[None, RuntimeError('refused'), Throttled(1), None]) as send:
+            send_announcement_emails(ann.id)
+        ann.refresh_from_db()
+        self.assertEqual((ann.email_total, ann.email_sent, ann.email_failed), (3, 2, 1))
+        body = send.call_args.args[4]
+        self.assertIn('T &lt;b&gt;', body)
+        self.assertIn('M<br>next', body)
+
+    @mock.patch('hrms.announcements.get_graph_token', side_effect=Exception('not configured'))
+    def test_a_missing_mailbox_is_shown_as_failures(self, _token):
+        self.publish(send_email=False)
+        ann = Announcement.objects.get()
+        with self.assertLogs('hrms.announcements', level='ERROR'):
+            send_announcement_emails(ann.id)
+        ann.refresh_from_db()
+        self.assertEqual((ann.email_total, ann.email_failed), (3, 3))

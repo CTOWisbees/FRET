@@ -25,6 +25,7 @@ from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 
+from hrms.announcements import AUDIENCES, start_email_job, visible_to
 from hrms.models import (
     EmployeeDeletionRequest,
     HR, Employee, EmployeeAccount, Attendance, LeaveRequest,
@@ -938,11 +939,7 @@ def employee_dashboard_view(request):
 
     # 5. Announcements with active & valid expiration check
     ann_filter = Q(is_active=True) & (Q(expires_at__isnull=True) | Q(expires_at__gte=timezone.now()))
-    audience_filter = Q(audience__iexact="Everyone") | Q(audience__iexact="All")
-    if (employee.emp_type or '').strip().lower() == "intern":
-        audience_filter |= Q(audience__in=["Intern", "Interns", "intern", "interns"])
-    else:
-        audience_filter |= Q(audience__in=["Normal", "Employee", "Employees", "normal", "employee", "employees"])
+    audience_filter = visible_to(employee)
 
     latest_announcements = list(Announcement.objects.filter(
         ann_filter & audience_filter
@@ -1019,7 +1016,7 @@ def employee_dashboard_view(request):
                 'title': ann.title,
                 'message': ann.message,
                 'priority': ann.priority or 'Normal',
-                'audience': ann.audience or 'Everyone',
+                'audience': ann.department or ann.audience or 'Everyone',
                 'posted_by': ann.posted_by or 'HR Admin',
                 'created_at': ann.created_at.strftime('%d %b') if ann.created_at else ''
             } for ann in latest_announcements],
@@ -3076,7 +3073,7 @@ def api_stats(request):
         'title': a.title,
         'message': a.message,
         'priority': a.priority,
-        'audience': a.audience,
+        'audience': a.department or a.audience,
         'posted_by': a.posted_by,
         'created_at': a.created_at.strftime('%d %b') if a.created_at else ''
     } for a in announcements_qs]
@@ -4143,15 +4140,31 @@ def announcements_view(request):
             audience = request.POST.get('audience', 'Everyone')
             priority = request.POST.get('priority', 'Normal')
 
+        source = data if request.content_type == 'application/json' else request.POST
+        title = str(title or '').strip()
+        message = str(message or '').strip()
+        department = str(source.get('department', '')).strip() if audience == 'Department' else ''
+        if not title or not message:
+            error = 'Add a title and a message.'
+        elif audience not in AUDIENCES or (audience == 'Department' and not department):
+            error = 'Choose who to send this to.'
+        else:
+            error = None
+        if error:
+            return JsonResponse({'success': False, 'message': error}, status=400)
+
         sender_name = getattr(request.current_user, 'name', 'HR Admin')
-        Announcement.objects.create(
-            title=title,
+        announcement = Announcement.objects.create(
+            title=title[:200],
             message=message,
             audience=audience,
+            department=department[:100],
             priority=priority,
             posted_by=sender_name,
             expires_at=None
         )
+        if source.get('send_email') in (True, 'true', 'on'):
+            start_email_job(announcement.id)
         if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
             return JsonResponse({'success': True, 'message': 'Announcement published successfully!'})
         messages.success(request, "Announcement published successfully!")
@@ -4177,18 +4190,24 @@ def announcements_view(request):
                 'id': a.id,
                 'title': a.title,
                 'message': a.message,
-                'audience': a.audience,
+                'audience': a.department or a.audience,
                 'priority': a.priority,
                 'posted_by': a.posted_by,
+                'email_total': a.email_total,
+                'email_sent': a.email_sent,
+                'email_failed': a.email_failed,
                 'created_at': a.created_at.strftime('%d %b %Y') if a.created_at else ''
             } for a in active_announcements],
             'history_announcements': [{
                 'id': a.id,
                 'title': a.title,
                 'message': a.message,
-                'audience': a.audience,
+                'audience': a.department or a.audience,
                 'priority': a.priority,
                 'posted_by': a.posted_by,
+                'email_total': a.email_total,
+                'email_sent': a.email_sent,
+                'email_failed': a.email_failed,
                 'created_at': a.created_at.strftime('%d %b %Y') if a.created_at else ''
             } for a in history_announcements]
         })
@@ -4227,11 +4246,7 @@ def employee_announcements_view(request):
     now = timezone.now()
 
     ann_filter = Q(is_active=True) & (Q(expires_at__isnull=True) | Q(expires_at__gte=now))
-    audience_filter = Q(audience__iexact="Everyone") | Q(audience__iexact="All")
-    if (employee.emp_type or '').strip().lower() == "intern":
-        audience_filter |= Q(audience__in=["Intern", "Interns", "intern", "interns"])
-    else:
-        audience_filter |= Q(audience__in=["Normal", "Employee", "Employees", "normal", "employee", "employees"])
+    audience_filter = visible_to(employee)
 
     announcements = Announcement.objects.filter(ann_filter & audience_filter).order_by('-created_at')
 
@@ -4253,7 +4268,7 @@ def employee_announcements_view(request):
                 'title': ann.title,
                 'message': ann.message,
                 'priority': ann.priority or 'Normal',
-                'audience': ann.audience or 'Everyone',
+                'audience': ann.department or ann.audience or 'Everyone',
                 'posted_by': ann.posted_by or 'HR Team',
                 'created_at': ann.created_at.strftime('%d %b %Y') if ann.created_at else ''
             } for ann in announcements]

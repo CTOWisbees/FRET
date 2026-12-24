@@ -238,7 +238,12 @@ class Announcement(models.Model):
     id = models.AutoField(primary_key=True)
     title = models.CharField(max_length=200)
     message = models.TextField()
-    audience = models.CharField(max_length=20, default='Everyone')  # Everyone | Employees | Interns
+    audience = models.CharField(max_length=20, default='Everyone')  # Everyone | Employees | Interns | Department
+    department = models.CharField(max_length=100, blank=True, default='')  # set when audience is Department
+    # Email progress; email_total stays empty when the announcement was not emailed.
+    email_total = models.IntegerField(null=True, blank=True)
+    email_sent = models.IntegerField(default=0)
+    email_failed = models.IntegerField(default=0)
     priority = models.CharField(max_length=20, default='Normal')    # Normal | Important | Urgent
     posted_by = models.CharField(max_length=100, null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
