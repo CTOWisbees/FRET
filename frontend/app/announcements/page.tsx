@@ -27,6 +27,9 @@ export default function AnnouncementsPage() {
   const [priority, setPriority] = useState('Normal');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [sendEmail, setSendEmail] = useState(true);
+  const [formError, setFormError] = useState('');
 
   // 1. Instantly hydrate cached announcements for 0ms initial render
   useEffect(() => {
@@ -98,25 +101,53 @@ export default function AnnouncementsPage() {
     fetchAnnouncements();
   }, []);
 
+  useEffect(() => {
+    if (!isHr) return;
+    api.get('/api/master-data')
+      .then((res) => setDepartments(res.data?.departments || []))
+      .catch((e) => console.error('Failed to load departments:', e));
+  }, [isHr]);
+
+  // Email counts move while a send is running. If they stop moving (the server restarted
+  // mid-send), stop polling and say how many were not sent.
+  const unsent = activeAnnouncements.reduce(
+    (n, a) => n + (a.email_total != null ? a.email_total - a.email_sent - a.email_failed : 0), 0);
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    setStalled(false);
+    if (unsent <= 0) return;
+    const timer = setInterval(fetchAnnouncements, 5000);
+    // One send takes about 2 seconds, plus up to a minute or so when Microsoft throttles.
+    const giveUp = setTimeout(() => { clearInterval(timer); setStalled(true); }, 120000);
+    return () => { clearInterval(timer); clearTimeout(giveUp); };
+  }, [unsent]);
+
   // HR: Publish announcement
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title || !message) return;
     setSubmitting(true);
+    setFormError('');
 
     try {
+      const isDepartment = audience.startsWith('dept:');
       await api.post('/announcements', {
         title,
-        audience,
+        audience: isDepartment ? 'Department' : audience,
+        department: isDepartment ? audience.slice(5) : '',
+        send_email: sendEmail,
         priority,
         message,
       });
       setShowModal(false);
       setTitle('');
       setMessage('');
+      setAudience('Everyone');
+      setSendEmail(true);
       await fetchAnnouncements();
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to post announcement:', e);
+      setFormError(e.response?.data?.message || 'Could not publish. Try again.');
     } finally {
       setSubmitting(false);
     }
@@ -288,6 +319,14 @@ export default function AnnouncementsPage() {
                           </div>
                           <h4 className="font-bold text-sm text-[var(--text)]">{ann.title}</h4>
                           <p className="text-xs text-[var(--text2)]">{ann.message}</p>
+                          {ann.email_total != null && (
+                            <p className="text-xs text-[var(--text3)]" aria-live="polite">
+                              {`Emailed ${ann.email_sent} of ${ann.email_total}`}
+                              {ann.email_failed > 0 && <span className="text-rose-500 font-semibold">{`, ${ann.email_failed} failed`}</span>}
+                              {stalled && ann.email_total > ann.email_sent + ann.email_failed &&
+                                <span className="text-rose-500 font-semibold">{`, stopped with ${ann.email_total - ann.email_sent - ann.email_failed} not sent`}</span>}
+                            </p>
+                          )}
                         </div>
 
                         <button
@@ -361,8 +400,9 @@ export default function AnnouncementsPage() {
 
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs font-bold text-[var(--text3)] mb-1 uppercase">Audience</label>
+                          <label className="block text-xs font-bold text-[var(--text3)] mb-1 uppercase">Send to</label>
                           <select
+                            aria-label="Send to"
                             value={audience}
                             onChange={(e) => setAudience(e.target.value)}
                             className="w-full px-4 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] text-sm focus:outline-none focus:border-[#6366F1]"
@@ -370,12 +410,16 @@ export default function AnnouncementsPage() {
                             <option value="Everyone">Everyone</option>
                             <option value="Interns">Interns</option>
                             <option value="Employees">Employees</option>
+                            <optgroup label="Department">
+                              {departments.map((d) => <option key={d} value={`dept:${d}`}>{d}</option>)}
+                            </optgroup>
                           </select>
                         </div>
 
                         <div>
                           <label className="block text-xs font-bold text-[var(--text3)] mb-1 uppercase">Priority</label>
                           <select
+                            aria-label="Priority"
                             value={priority}
                             onChange={(e) => setPriority(e.target.value)}
                             className="w-full px-4 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] text-sm focus:outline-none focus:border-[#6366F1]"
@@ -398,6 +442,13 @@ export default function AnnouncementsPage() {
                           className="w-full px-4 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] text-sm focus:outline-none focus:border-[#6366F1]"
                         />
                       </div>
+
+                      <label className="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer">
+                        <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+                        Also email this to active people in the list above
+                      </label>
+
+                      {formError && <p role="alert" className="text-xs text-rose-500">{formError}</p>}
 
                       <div className="flex justify-end gap-3 pt-2">
                         <button
