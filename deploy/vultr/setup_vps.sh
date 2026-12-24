@@ -18,8 +18,16 @@ VULTR_DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}
 
 echo "=== [1/7] Installing system packages ==="
 apt-get update -y
-apt-get install -y git curl build-essential python3 python3-venv python3-dev libpq-dev \
-  postgresql postgresql-contrib nginx certbot python3-certbot-nginx openssl
+apt-get install -y git curl ca-certificates gnupg lsb-release build-essential python3 python3-venv python3-dev libpq-dev \
+  nginx certbot python3-certbot-nginx openssl
+
+if ! dpkg -s postgresql-18 >/dev/null 2>&1; then
+  install -d /usr/share/postgresql-common/pgdg
+  curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+  apt-get update -y
+  apt-get install -y postgresql-18 postgresql-client-18
+fi
 
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]]; then
   curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
