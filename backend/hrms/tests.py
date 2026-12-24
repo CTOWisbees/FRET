@@ -8,7 +8,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from hrms.models import HR, Attendance, Employee, EmployeeAccount
+from hrms.models import HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
 
 
 class CheckinCheckoutTests(TestCase):
@@ -438,9 +438,9 @@ class BlockedByDefaultTests(TestCase):
     def test_visitors_with_no_login_are_refused_on_every_route_that_used_to_answer(self):
         for url in ['/api/attendance-management', '/attendance/export', f'/employee/{self.emp.id}/id-card',
                     '/api/master-data', '/api/nda/template', '/api/notifications/tenure', '/api/kra',
-                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info']:
+                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info', '/api/delete-requests']:
             self.assertEqual(self.get(url).status_code, 401, url)
-        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete']:
+        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete', '/api/employees/1/delete-request', '/api/delete-requests/1/decide']:
             self.assertEqual(self.post(url).status_code, 401, url)
 
     def test_pages_send_a_visitor_to_login(self):
@@ -453,9 +453,12 @@ class BlockedByDefaultTests(TestCase):
         self.assertNotEqual(self.client.get(f'/employee/{self.emp.id}/avatar').status_code, 401)
 
     def test_employees_are_refused_on_hr_actions_and_hr_gets_through(self):
+        HR.objects.update(is_super=True)  # so the super-only routes let HR through too
         for method, url in [('get', '/api/attendance-management'), ('get', '/attendance/export'),
                             ('post', '/api/employees/1/clone'), ('post', '/api/employee/1/remark'),
                             ('post', '/settings/company'), ('post', '/employees/99/delete'),
+                            ('get', '/api/delete-requests'), ('post', '/api/employees/99/delete-request'),
+                            ('post', '/api/delete-requests/99/decide'),
                             ('get', '/api/ai/generate-offer'), ('get', '/api/notifications/tenure')]:
             call = self.get if method == 'get' else self.post
             self.assertEqual(call(url, token=self.emp_tok).status_code, 403, url)
@@ -745,6 +748,8 @@ class ProductionFixesTests(TestCase):
         self.assertTrue(new_hr.check_password('TempPassword123'))
 
     def test_hr_can_delete_active_employee_with_relations(self):
+        self.hr.is_super = True  # only the super HR deletes directly
+        self.hr.save()
         emp = Employee.objects.create(name='To Delete', email='todelete@example.com', status='Active')
         EmployeeAccount.objects.create(employee=emp, email=emp.email)
         res = self.client.post(
@@ -788,3 +793,74 @@ class ProductionFixesTests(TestCase):
             create_birthday_banner(name='Riya Sharma', title='Software Engineer', output_path=str(out_png))
             self.assertTrue(out_png.exists())
             self.assertGreater(out_png.stat().st_size, 5000)
+
+class EmployeeDeletionApprovalTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.super = HR.objects.create(name='Super', email='hr@wisbees.com', is_super=True)
+        self.plain = HR.objects.create(name='Plain', email='plain@example.com')
+        self.emp = Employee.objects.create(name='Asha', emp_id='EMP0100', email='asha@example.com')
+
+    def post(self, url, hr, body=None):
+        return self.client.post(url, json.dumps(body or {}), content_type='application/json',
+                                HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{hr.id}')
+
+    def ask(self, hr=None, reason='Duplicate record'):
+        return self.post(f'/api/employees/{self.emp.id}/delete-request', hr or self.plain, {'reason': reason})
+
+    def decide(self, hr, decision):
+        request_id = EmployeeDeletionRequest.objects.get().id
+        return self.post(f'/api/delete-requests/{request_id}/decide', hr, {'decision': decision})
+
+    def exists(self):
+        return Employee.objects.filter(id=self.emp.id).exists()
+
+    def test_a_plain_hr_cannot_delete_an_employee(self):
+        res = self.post(f'/employees/{self.emp.id}/delete', self.plain)
+        self.assertEqual(res.status_code, 403)
+        self.assertTrue(self.exists())
+
+    def test_the_super_hr_deletes_directly(self):
+        self.assertEqual(self.post(f'/employees/{self.emp.id}/delete', self.super).status_code, 200)
+        self.assertFalse(self.exists())
+
+    def test_a_request_needs_a_reason_and_only_one_can_be_pending(self):
+        self.assertEqual(self.ask(reason='  ').status_code, 400)
+        self.assertEqual(self.ask().status_code, 200)
+        self.assertEqual(self.ask().status_code, 409)
+        self.assertEqual(EmployeeDeletionRequest.objects.count(), 1)
+        self.assertTrue(self.exists())
+
+    def test_approval_deletes_and_keeps_the_record_of_who_asked_and_approved(self):
+        self.ask()
+        self.assertEqual(self.decide(self.super, 'approve').status_code, 200)
+        self.assertFalse(self.exists())
+        record = EmployeeDeletionRequest.objects.get()
+        self.assertEqual((record.status, record.employee_name, record.emp_code, record.requested_by_name, record.decided_by_name),
+                         ('approved', 'Asha', 'EMP0100', 'Plain', 'Super'))
+        self.assertIsNone(record.employee_id)
+
+    def test_only_the_super_hr_decides_and_only_once(self):
+        self.ask()
+        self.assertEqual(self.decide(self.plain, 'approve').status_code, 403)
+        self.assertEqual(self.decide(self.super, 'maybe').status_code, 400)
+        self.assertEqual(self.decide(self.super, 'reject').status_code, 200)
+        self.assertEqual(self.decide(self.super, 'approve').status_code, 409)
+        self.assertTrue(self.exists())
+        self.assertEqual(self.ask().status_code, 200)
+
+    def test_a_direct_delete_closes_the_pending_request(self):
+        self.ask()
+        self.post(f'/employees/{self.emp.id}/delete', self.super)
+        self.assertEqual(EmployeeDeletionRequest.objects.get().status, 'approved')
+
+    def test_the_list_says_who_may_decide_and_is_closed_to_employees(self):
+        self.ask()
+        res = self.client.get('/api/delete-requests', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer hr:{self.plain.id}').json()
+        self.assertFalse(res['is_super'])
+        self.assertEqual(res['requests'][0]['employee_name'], 'Asha')
+        account = EmployeeAccount.objects.create(employee=self.emp, email='asha@example.com', password_hash='x')
+        res = self.client.get('/api/delete-requests', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer emp:{account.id}')
+        self.assertIn(res.status_code, (401, 403))

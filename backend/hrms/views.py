@@ -19,12 +19,14 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Count, Sum, F
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 
 from hrms.models import (
+    EmployeeDeletionRequest,
     HR, Employee, EmployeeAccount, Attendance, LeaveRequest,
     EmailConfig, CompanySettings, OfferLetterDraft, Announcement, ResearchReport,
     KRAItem
@@ -1889,21 +1891,95 @@ def api_update_employee_remark(request, emp_id):
 @require_POST
 @hr_required
 def delete_employee_view(request, emp_id):
-    from django.db import transaction
-    from hrms.models import KRAItem
-    emp = get_object_or_404(Employee, id=emp_id)
-
+    if not request.current_user.is_super:
+        return JsonResponse({'success': False, 'message': 'Only the super HR can delete employees. Send a delete request instead.'}, status=403)
     with transaction.atomic():
-        Employee.objects.filter(reporting_manager_id=emp.id).update(reporting_manager=None)
-        OfferLetterDraft.objects.filter(employee_id=emp.id).delete()
-        KRAItem.objects.filter(employee_id=emp.id).delete()
-        Attendance.objects.filter(employee_id=emp.id).delete()
-        LeaveRequest.objects.filter(employee_id=emp.id).delete()
-        EmployeeAccount.objects.filter(employee_id=emp.id).delete()
-        emp.delete()
-
+        emp = get_object_or_404(Employee.objects.select_for_update(), id=emp_id)
+        _close_delete_requests(emp, 'approved', request.current_user)
+        _delete_employee(emp)
     invalidate_employees_cache()
     return JsonResponse({'success': True, 'message': 'Employee deleted successfully!'})
+
+
+def _delete_employee(emp):
+    """Removes an employee and everything that belongs to them. Call inside a transaction."""
+    Employee.objects.filter(reporting_manager_id=emp.id).update(reporting_manager=None)
+    OfferLetterDraft.objects.filter(employee_id=emp.id).delete()
+    KRAItem.objects.filter(employee_id=emp.id).delete()
+    Attendance.objects.filter(employee_id=emp.id).delete()
+    LeaveRequest.objects.filter(employee_id=emp.id).delete()
+    EmployeeAccount.objects.filter(employee_id=emp.id).delete()
+    emp.delete()
+
+
+def _close_delete_requests(emp, status, hr):
+    EmployeeDeletionRequest.objects.filter(employee=emp, status='pending').update(
+        status=status, decided_by_name=hr.name, decided_at=timezone.now())
+
+
+@csrf_exempt
+@require_POST
+@hr_required
+def api_request_employee_delete(request, emp_id):
+    emp = get_object_or_404(Employee, id=emp_id)
+    try:
+        reason = str(json.loads(request.body).get('reason', '')).strip()
+    except (ValueError, AttributeError):
+        reason = ''
+    if not reason:
+        return JsonResponse({'success': False, 'message': 'Say why this record should be deleted.'}, status=400)
+    try:
+        with transaction.atomic():
+            EmployeeDeletionRequest.objects.create(
+                employee=emp, employee_name=emp.name, emp_code=emp.emp_id or '',
+                requested_by_name=request.current_user.name, reason=reason[:500])
+    except IntegrityError:
+        return JsonResponse({'success': False, 'message': 'A delete request for this employee is already waiting.'}, status=409)
+    return JsonResponse({'success': True, 'message': 'Delete request sent to the super HR.'})
+
+
+@csrf_exempt
+@hr_required
+def api_delete_requests(request):
+    """Waiting requests first, then the latest decided ones."""
+    pending = EmployeeDeletionRequest.objects.filter(status='pending').order_by('created_at')
+    decided = EmployeeDeletionRequest.objects.exclude(status='pending').order_by('-decided_at')[:20]
+    return JsonResponse({
+        'success': True,
+        'is_super': bool(request.current_user.is_super),
+        'requests': [{
+            'id': r.id, 'employee_id': r.employee_id, 'employee_name': r.employee_name, 'emp_id': r.emp_code,
+            'requested_by': r.requested_by_name, 'reason': r.reason, 'status': r.status,
+            'decided_by': r.decided_by_name,
+            'created_at': timezone.localtime(r.created_at).strftime('%d %b %Y'),
+        } for r in [*pending, *decided]],
+    })
+
+
+@csrf_exempt
+@require_POST
+@hr_required
+def api_decide_delete_request(request, request_id):
+    if not request.current_user.is_super:
+        return JsonResponse({'success': False, 'message': 'Only the super HR can decide delete requests.'}, status=403)
+    try:
+        decision = json.loads(request.body).get('decision')
+    except (ValueError, AttributeError):
+        decision = None
+    if decision not in ('approve', 'reject'):
+        return JsonResponse({'success': False, 'message': 'Choose approve or reject.'}, status=400)
+    with transaction.atomic():
+        record = get_object_or_404(EmployeeDeletionRequest.objects.select_for_update(), id=request_id)
+        if record.status != 'pending':
+            return JsonResponse({'success': False, 'message': f'This request was already {record.status}.'}, status=409)
+        record.status = 'approved' if decision == 'approve' else 'rejected'
+        record.decided_by_name = request.current_user.name
+        record.decided_at = timezone.now()
+        record.save()
+        if decision == 'approve' and record.employee_id:
+            _delete_employee(Employee.objects.get(id=record.employee_id))
+    invalidate_employees_cache()
+    return JsonResponse({'success': True, 'message': 'Employee deleted.' if decision == 'approve' else 'Request rejected.'})
 
 
 @csrf_exempt

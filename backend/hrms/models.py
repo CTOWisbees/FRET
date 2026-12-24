@@ -85,6 +85,25 @@ class Employee(models.Model):
         db_table = 'employee'
 
 
+class EmployeeDeletionRequest(models.Model):
+    """An HR admin asking the super HR to delete an employee. Kept after the delete."""
+    id = models.AutoField(primary_key=True)
+    employee = models.ForeignKey(Employee, on_delete=models.SET_NULL, null=True, blank=True, related_name='deletion_requests')
+    employee_name = models.CharField(max_length=100)
+    emp_code = models.CharField(max_length=20, blank=True, default='')
+    requested_by_name = models.CharField(max_length=100)
+    reason = models.TextField()
+    status = models.CharField(max_length=10, default='pending')  # pending | approved | rejected
+    decided_by_name = models.CharField(max_length=100, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'employee_deletion_request'
+        constraints = [models.UniqueConstraint(
+            fields=['employee'], condition=models.Q(status='pending'), name='one_pending_delete_per_employee')]
+
+
 class EmployeeAccount(models.Model):
     id = models.AutoField(primary_key=True)
     employee = models.OneToOneField(Employee, on_delete=models.CASCADE, db_column='employee_id', related_name='account')
