@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
+import DeleteRequests, { DeleteRequest } from '@/components/DeleteRequests';
 import Link from 'next/link';
 import { api, getApiUrl } from '@/lib/api';
 
@@ -21,6 +22,9 @@ export default function EmployeesPage() {
   // Delete Modal State
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [confirmInput, setConfirmInput] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isSuperHr, setIsSuperHr] = useState(false);
+  const [deleteRequests, setDeleteRequests] = useState<DeleteRequest[]>([]);
 
   // Offer Letter Modal State
   const [showOfferModal, setShowOfferModal] = useState(false);
@@ -151,10 +155,23 @@ export default function EmployeesPage() {
     return matchesSearch && matchesDept && matchesStatus;
   });
 
+  const fetchDeleteRequests = async () => {
+    try {
+      const res = await api.get('/api/delete-requests');
+      setIsSuperHr(Boolean(res.data?.is_super));
+      setDeleteRequests(res.data?.requests || []);
+    } catch (err) {
+      console.error('Delete requests error:', err);
+    }
+  };
+
+  useEffect(() => { fetchDeleteRequests(); }, []);
+
   // Open Modals
   const openDeleteModal = (emp: any) => {
     setSelectedEmp(emp);
     setConfirmInput('');
+    setDeleteReason('');
     setShowDeleteModal(true);
   };
 
@@ -167,8 +184,21 @@ export default function EmployeesPage() {
       setShowDeleteModal(false);
       alert('Employee deleted successfully');
       fetchEmployees();
+      fetchDeleteRequests();
     } catch (err: any) {
       alert(err.response?.data?.message || err.response?.data?.error || 'Delete failed');
+    }
+  };
+
+  const sendDeleteRequest = async () => {
+    if (!selectedEmp) return;
+    try {
+      await api.post(`/api/employees/${selectedEmp.id}/delete-request`, { reason: deleteReason });
+      setShowDeleteModal(false);
+      alert('Delete request sent to the super HR');
+      fetchDeleteRequests();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Could not send the request');
     }
   };
 
@@ -861,6 +891,12 @@ export default function EmployeesPage() {
             </div>
           </div>
 
+          <DeleteRequests
+            requests={deleteRequests}
+            isSuper={isSuperHr}
+            onDecided={() => { fetchDeleteRequests(); fetchEmployees(); }}
+          />
+
           {/* Table Card */}
           <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
             {filteredEmployees.length > 0 ? (
@@ -1240,25 +1276,42 @@ export default function EmployeesPage() {
             </div>
           </div>
 
-          {/* Delete Modal with CONFIRM input */}
+          {/* Delete Modal: the super HR deletes, other HR admins send a request */}
           <div className={`modal-backdrop ${showDeleteModal ? 'open' : ''}`} id="deleteModal">
             <div className="modal">
               <div className="modal-title">
                 <i className="fas fa-triangle-exclamation" style={{ color: 'var(--red)' }}></i> 
-                Delete Employee
+                {isSuperHr ? 'Delete Employee' : 'Request deletion'}
               </div>
               <p style={{ color: 'var(--text2)', fontSize: '0.9rem', marginBottom: '16px' }}>
-                This action cannot be undone. Type <strong>CONFIRM</strong> to delete{' '}
-                <strong id="deleteEmpName">{selectedEmp?.name}</strong>.
+                {isSuperHr ? (
+                  <>This action cannot be undone. Type <strong>CONFIRM</strong> to delete{' '}
+                    <strong id="deleteEmpName">{selectedEmp?.name}</strong>.</>
+                ) : (
+                  <>Only the super HR can delete records. Say why <strong>{selectedEmp?.name}</strong> should be deleted.</>
+                )}
               </p>
-              <input 
-                type="text" 
-                id="confirmInput" 
-                className="form-control" 
-                placeholder="Type CONFIRM"
-                value={confirmInput}
-                onChange={(e) => setConfirmInput(e.target.value)}
-              />
+              {isSuperHr ? (
+                <input 
+                  type="text" 
+                  id="confirmInput" 
+                  className="form-control" 
+                  placeholder="Type CONFIRM"
+                  aria-label="Type CONFIRM to delete"
+                  value={confirmInput}
+                  onChange={(e) => setConfirmInput(e.target.value)}
+                />
+              ) : (
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Reason, for example: added twice by mistake"
+                  aria-label="Reason for deletion"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                />
+              )}
               <div className="modal-actions">
                 <button 
                   className="btn btn-secondary" 
@@ -1266,14 +1319,20 @@ export default function EmployeesPage() {
                 >
                   Cancel
                 </button>
-                <button 
-                  className="btn btn-danger" 
-                  id="confirmDeleteBtn" 
-                  disabled={confirmInput.trim().toUpperCase() !== 'CONFIRM'} 
-                  onClick={doDelete}
-                >
-                  Delete
-                </button>
+                {isSuperHr ? (
+                  <button 
+                    className="btn btn-danger" 
+                    id="confirmDeleteBtn" 
+                    disabled={confirmInput.trim().toUpperCase() !== 'CONFIRM'} 
+                    onClick={doDelete}
+                  >
+                    Delete
+                  </button>
+                ) : (
+                  <button className="btn btn-danger" disabled={!deleteReason.trim()} onClick={sendDeleteRequest}>
+                    Send request
+                  </button>
+                )}
               </div>
             </div>
           </div>
