@@ -19,12 +19,15 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_http_methods
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
 from django.db.models import Q, Count, Sum, F
 from django.db.models.functions import ExtractMonth, ExtractYear
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 
+from hrms.announcements import AUDIENCES, start_email_job, visible_to
 from hrms.models import (
+    EmployeeDeletionRequest,
     HR, Employee, EmployeeAccount, Attendance, LeaveRequest,
     EmailConfig, CompanySettings, OfferLetterDraft, Announcement, ResearchReport,
     KRAItem
@@ -936,11 +939,7 @@ def employee_dashboard_view(request):
 
     # 5. Announcements with active & valid expiration check
     ann_filter = Q(is_active=True) & (Q(expires_at__isnull=True) | Q(expires_at__gte=timezone.now()))
-    audience_filter = Q(audience__iexact="Everyone") | Q(audience__iexact="All")
-    if (employee.emp_type or '').strip().lower() == "intern":
-        audience_filter |= Q(audience__in=["Intern", "Interns", "intern", "interns"])
-    else:
-        audience_filter |= Q(audience__in=["Normal", "Employee", "Employees", "normal", "employee", "employees"])
+    audience_filter = visible_to(employee)
 
     latest_announcements = list(Announcement.objects.filter(
         ann_filter & audience_filter
@@ -1017,7 +1016,7 @@ def employee_dashboard_view(request):
                 'title': ann.title,
                 'message': ann.message,
                 'priority': ann.priority or 'Normal',
-                'audience': ann.audience or 'Everyone',
+                'audience': ann.department or ann.audience or 'Everyone',
                 'posted_by': ann.posted_by or 'HR Admin',
                 'created_at': ann.created_at.strftime('%d %b') if ann.created_at else ''
             } for ann in latest_announcements],
@@ -1889,21 +1888,95 @@ def api_update_employee_remark(request, emp_id):
 @require_POST
 @hr_required
 def delete_employee_view(request, emp_id):
-    from django.db import transaction
-    from hrms.models import KRAItem
-    emp = get_object_or_404(Employee, id=emp_id)
-
+    if not request.current_user.is_super:
+        return JsonResponse({'success': False, 'message': 'Only the super HR can delete employees. Send a delete request instead.'}, status=403)
     with transaction.atomic():
-        Employee.objects.filter(reporting_manager_id=emp.id).update(reporting_manager=None)
-        OfferLetterDraft.objects.filter(employee_id=emp.id).delete()
-        KRAItem.objects.filter(employee_id=emp.id).delete()
-        Attendance.objects.filter(employee_id=emp.id).delete()
-        LeaveRequest.objects.filter(employee_id=emp.id).delete()
-        EmployeeAccount.objects.filter(employee_id=emp.id).delete()
-        emp.delete()
-
+        emp = get_object_or_404(Employee.objects.select_for_update(), id=emp_id)
+        _close_delete_requests(emp, 'approved', request.current_user)
+        _delete_employee(emp)
     invalidate_employees_cache()
     return JsonResponse({'success': True, 'message': 'Employee deleted successfully!'})
+
+
+def _delete_employee(emp):
+    """Removes an employee and everything that belongs to them. Call inside a transaction."""
+    Employee.objects.filter(reporting_manager_id=emp.id).update(reporting_manager=None)
+    OfferLetterDraft.objects.filter(employee_id=emp.id).delete()
+    KRAItem.objects.filter(employee_id=emp.id).delete()
+    Attendance.objects.filter(employee_id=emp.id).delete()
+    LeaveRequest.objects.filter(employee_id=emp.id).delete()
+    EmployeeAccount.objects.filter(employee_id=emp.id).delete()
+    emp.delete()
+
+
+def _close_delete_requests(emp, status, hr):
+    EmployeeDeletionRequest.objects.filter(employee=emp, status='pending').update(
+        status=status, decided_by_name=hr.name, decided_at=timezone.now())
+
+
+@csrf_exempt
+@require_POST
+@hr_required
+def api_request_employee_delete(request, emp_id):
+    emp = get_object_or_404(Employee, id=emp_id)
+    try:
+        reason = str(json.loads(request.body).get('reason', '')).strip()
+    except (ValueError, AttributeError):
+        reason = ''
+    if not reason:
+        return JsonResponse({'success': False, 'message': 'Say why this record should be deleted.'}, status=400)
+    try:
+        with transaction.atomic():
+            EmployeeDeletionRequest.objects.create(
+                employee=emp, employee_name=emp.name, emp_code=emp.emp_id or '',
+                requested_by_name=request.current_user.name, reason=reason[:500])
+    except IntegrityError:
+        return JsonResponse({'success': False, 'message': 'A delete request for this employee is already waiting.'}, status=409)
+    return JsonResponse({'success': True, 'message': 'Delete request sent to the super HR.'})
+
+
+@csrf_exempt
+@hr_required
+def api_delete_requests(request):
+    """Waiting requests first, then the latest decided ones."""
+    pending = EmployeeDeletionRequest.objects.filter(status='pending').order_by('created_at')
+    decided = EmployeeDeletionRequest.objects.exclude(status='pending').order_by('-decided_at')[:20]
+    return JsonResponse({
+        'success': True,
+        'is_super': bool(request.current_user.is_super),
+        'requests': [{
+            'id': r.id, 'employee_id': r.employee_id, 'employee_name': r.employee_name, 'emp_id': r.emp_code,
+            'requested_by': r.requested_by_name, 'reason': r.reason, 'status': r.status,
+            'decided_by': r.decided_by_name,
+            'created_at': timezone.localtime(r.created_at).strftime('%d %b %Y'),
+        } for r in [*pending, *decided]],
+    })
+
+
+@csrf_exempt
+@require_POST
+@hr_required
+def api_decide_delete_request(request, request_id):
+    if not request.current_user.is_super:
+        return JsonResponse({'success': False, 'message': 'Only the super HR can decide delete requests.'}, status=403)
+    try:
+        decision = json.loads(request.body).get('decision')
+    except (ValueError, AttributeError):
+        decision = None
+    if decision not in ('approve', 'reject'):
+        return JsonResponse({'success': False, 'message': 'Choose approve or reject.'}, status=400)
+    with transaction.atomic():
+        record = get_object_or_404(EmployeeDeletionRequest.objects.select_for_update(), id=request_id)
+        if record.status != 'pending':
+            return JsonResponse({'success': False, 'message': f'This request was already {record.status}.'}, status=409)
+        record.status = 'approved' if decision == 'approve' else 'rejected'
+        record.decided_by_name = request.current_user.name
+        record.decided_at = timezone.now()
+        record.save()
+        if decision == 'approve' and record.employee_id:
+            _delete_employee(Employee.objects.get(id=record.employee_id))
+    invalidate_employees_cache()
+    return JsonResponse({'success': True, 'message': 'Employee deleted.' if decision == 'approve' else 'Request rejected.'})
 
 
 @csrf_exempt
@@ -3000,7 +3073,7 @@ def api_stats(request):
         'title': a.title,
         'message': a.message,
         'priority': a.priority,
-        'audience': a.audience,
+        'audience': a.department or a.audience,
         'posted_by': a.posted_by,
         'created_at': a.created_at.strftime('%d %b') if a.created_at else ''
     } for a in announcements_qs]
@@ -4067,15 +4140,31 @@ def announcements_view(request):
             audience = request.POST.get('audience', 'Everyone')
             priority = request.POST.get('priority', 'Normal')
 
+        source = data if request.content_type == 'application/json' else request.POST
+        title = str(title or '').strip()
+        message = str(message or '').strip()
+        department = str(source.get('department', '')).strip() if audience == 'Department' else ''
+        if not title or not message:
+            error = 'Add a title and a message.'
+        elif audience not in AUDIENCES or (audience == 'Department' and not department):
+            error = 'Choose who to send this to.'
+        else:
+            error = None
+        if error:
+            return JsonResponse({'success': False, 'message': error}, status=400)
+
         sender_name = getattr(request.current_user, 'name', 'HR Admin')
-        Announcement.objects.create(
-            title=title,
+        announcement = Announcement.objects.create(
+            title=title[:200],
             message=message,
             audience=audience,
+            department=department[:100],
             priority=priority,
             posted_by=sender_name,
             expires_at=None
         )
+        if source.get('send_email') in (True, 'true', 'on'):
+            start_email_job(announcement.id)
         if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
             return JsonResponse({'success': True, 'message': 'Announcement published successfully!'})
         messages.success(request, "Announcement published successfully!")
@@ -4101,18 +4190,24 @@ def announcements_view(request):
                 'id': a.id,
                 'title': a.title,
                 'message': a.message,
-                'audience': a.audience,
+                'audience': a.department or a.audience,
                 'priority': a.priority,
                 'posted_by': a.posted_by,
+                'email_total': a.email_total,
+                'email_sent': a.email_sent,
+                'email_failed': a.email_failed,
                 'created_at': a.created_at.strftime('%d %b %Y') if a.created_at else ''
             } for a in active_announcements],
             'history_announcements': [{
                 'id': a.id,
                 'title': a.title,
                 'message': a.message,
-                'audience': a.audience,
+                'audience': a.department or a.audience,
                 'priority': a.priority,
                 'posted_by': a.posted_by,
+                'email_total': a.email_total,
+                'email_sent': a.email_sent,
+                'email_failed': a.email_failed,
                 'created_at': a.created_at.strftime('%d %b %Y') if a.created_at else ''
             } for a in history_announcements]
         })
@@ -4151,11 +4246,7 @@ def employee_announcements_view(request):
     now = timezone.now()
 
     ann_filter = Q(is_active=True) & (Q(expires_at__isnull=True) | Q(expires_at__gte=now))
-    audience_filter = Q(audience__iexact="Everyone") | Q(audience__iexact="All")
-    if (employee.emp_type or '').strip().lower() == "intern":
-        audience_filter |= Q(audience__in=["Intern", "Interns", "intern", "interns"])
-    else:
-        audience_filter |= Q(audience__in=["Normal", "Employee", "Employees", "normal", "employee", "employees"])
+    audience_filter = visible_to(employee)
 
     announcements = Announcement.objects.filter(ann_filter & audience_filter).order_by('-created_at')
 
@@ -4177,7 +4268,7 @@ def employee_announcements_view(request):
                 'title': ann.title,
                 'message': ann.message,
                 'priority': ann.priority or 'Normal',
-                'audience': ann.audience or 'Everyone',
+                'audience': ann.department or ann.audience or 'Everyone',
                 'posted_by': ann.posted_by or 'HR Team',
                 'created_at': ann.created_at.strftime('%d %b %Y') if ann.created_at else ''
             } for ann in announcements]

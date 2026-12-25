@@ -1,5 +1,6 @@
 import datetime
 import json
+from unittest import mock
 
 from django.core.cache import cache
 from django.core.management import call_command
@@ -8,7 +9,9 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from hrms.models import HR, Attendance, Employee, EmployeeAccount
+from hrms.announcements import recipient_emails, send_announcement_emails, visible_to
+from hrms.newsletter_views import Throttled
+from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
 
 
 class CheckinCheckoutTests(TestCase):
@@ -438,9 +441,9 @@ class BlockedByDefaultTests(TestCase):
     def test_visitors_with_no_login_are_refused_on_every_route_that_used_to_answer(self):
         for url in ['/api/attendance-management', '/attendance/export', f'/employee/{self.emp.id}/id-card',
                     '/api/master-data', '/api/nda/template', '/api/notifications/tenure', '/api/kra',
-                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info']:
+                    '/api/leave-management', '/api/ai/generate-offer', '/api/offer-letter/roles', '/api/role-info', '/api/delete-requests']:
             self.assertEqual(self.get(url).status_code, 401, url)
-        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete']:
+        for url in ['/api/employees/1/clone', '/api/employee/1/remark', '/settings/company', '/employees/1/delete', '/api/employees/1/delete-request', '/api/delete-requests/1/decide']:
             self.assertEqual(self.post(url).status_code, 401, url)
 
     def test_pages_send_a_visitor_to_login(self):
@@ -453,9 +456,12 @@ class BlockedByDefaultTests(TestCase):
         self.assertNotEqual(self.client.get(f'/employee/{self.emp.id}/avatar').status_code, 401)
 
     def test_employees_are_refused_on_hr_actions_and_hr_gets_through(self):
+        HR.objects.update(is_super=True)  # so the super-only routes let HR through too
         for method, url in [('get', '/api/attendance-management'), ('get', '/attendance/export'),
                             ('post', '/api/employees/1/clone'), ('post', '/api/employee/1/remark'),
                             ('post', '/settings/company'), ('post', '/employees/99/delete'),
+                            ('get', '/api/delete-requests'), ('post', '/api/employees/99/delete-request'),
+                            ('post', '/api/delete-requests/99/decide'),
                             ('get', '/api/ai/generate-offer'), ('get', '/api/notifications/tenure')]:
             call = self.get if method == 'get' else self.post
             self.assertEqual(call(url, token=self.emp_tok).status_code, 403, url)
@@ -745,6 +751,8 @@ class ProductionFixesTests(TestCase):
         self.assertTrue(new_hr.check_password('TempPassword123'))
 
     def test_hr_can_delete_active_employee_with_relations(self):
+        self.hr.is_super = True  # only the super HR deletes directly
+        self.hr.save()
         emp = Employee.objects.create(name='To Delete', email='todelete@example.com', status='Active')
         EmployeeAccount.objects.create(employee=emp, email=emp.email)
         res = self.client.post(
@@ -788,3 +796,152 @@ class ProductionFixesTests(TestCase):
             create_birthday_banner(name='Riya Sharma', title='Software Engineer', output_path=str(out_png))
             self.assertTrue(out_png.exists())
             self.assertGreater(out_png.stat().st_size, 5000)
+
+class EmployeeDeletionApprovalTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.super = HR.objects.create(name='Super', email='hr@wisbees.com', is_super=True)
+        self.plain = HR.objects.create(name='Plain', email='plain@example.com')
+        self.emp = Employee.objects.create(name='Asha', emp_id='EMP0100', email='asha@example.com')
+
+    def post(self, url, hr, body=None):
+        return self.client.post(url, json.dumps(body or {}), content_type='application/json',
+                                HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{hr.id}')
+
+    def ask(self, hr=None, reason='Duplicate record'):
+        return self.post(f'/api/employees/{self.emp.id}/delete-request', hr or self.plain, {'reason': reason})
+
+    def decide(self, hr, decision):
+        request_id = EmployeeDeletionRequest.objects.get().id
+        return self.post(f'/api/delete-requests/{request_id}/decide', hr, {'decision': decision})
+
+    def exists(self):
+        return Employee.objects.filter(id=self.emp.id).exists()
+
+    def test_a_plain_hr_cannot_delete_an_employee(self):
+        res = self.post(f'/employees/{self.emp.id}/delete', self.plain)
+        self.assertEqual(res.status_code, 403)
+        self.assertTrue(self.exists())
+
+    def test_the_super_hr_deletes_directly(self):
+        self.assertEqual(self.post(f'/employees/{self.emp.id}/delete', self.super).status_code, 200)
+        self.assertFalse(self.exists())
+
+    def test_a_request_needs_a_reason_and_only_one_can_be_pending(self):
+        self.assertEqual(self.ask(reason='  ').status_code, 400)
+        self.assertEqual(self.ask().status_code, 200)
+        self.assertEqual(self.ask().status_code, 409)
+        self.assertEqual(EmployeeDeletionRequest.objects.count(), 1)
+        self.assertTrue(self.exists())
+
+    def test_approval_deletes_and_keeps_the_record_of_who_asked_and_approved(self):
+        self.ask()
+        self.assertEqual(self.decide(self.super, 'approve').status_code, 200)
+        self.assertFalse(self.exists())
+        record = EmployeeDeletionRequest.objects.get()
+        self.assertEqual((record.status, record.employee_name, record.emp_code, record.requested_by_name, record.decided_by_name),
+                         ('approved', 'Asha', 'EMP0100', 'Plain', 'Super'))
+        self.assertIsNone(record.employee_id)
+
+    def test_only_the_super_hr_decides_and_only_once(self):
+        self.ask()
+        self.assertEqual(self.decide(self.plain, 'approve').status_code, 403)
+        self.assertEqual(self.decide(self.super, 'maybe').status_code, 400)
+        self.assertEqual(self.decide(self.super, 'reject').status_code, 200)
+        self.assertEqual(self.decide(self.super, 'approve').status_code, 409)
+        self.assertTrue(self.exists())
+        self.assertEqual(self.ask().status_code, 200)
+
+    def test_a_direct_delete_closes_the_pending_request(self):
+        self.ask()
+        self.post(f'/employees/{self.emp.id}/delete', self.super)
+        self.assertEqual(EmployeeDeletionRequest.objects.get().status, 'approved')
+
+    def test_the_list_says_who_may_decide_and_is_closed_to_employees(self):
+        self.ask()
+        res = self.client.get('/api/delete-requests', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer hr:{self.plain.id}').json()
+        self.assertFalse(res['is_super'])
+        self.assertEqual(res['requests'][0]['employee_name'], 'Asha')
+        account = EmployeeAccount.objects.create(employee=self.emp, email='asha@example.com', password_hash='x')
+        res = self.client.get('/api/delete-requests', HTTP_ACCEPT='application/json',
+                              HTTP_AUTHORIZATION=f'Bearer emp:{account.id}')
+        self.assertIn(res.status_code, (401, 403))
+
+
+class AnnouncementEmailTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.hr = HR.objects.create(name='Hema', email='hema@example.com')
+        Employee.objects.all().delete()  # a migration seeds one record
+
+        def person(email, **fields):
+            fields.setdefault('status', 'Active')
+            fields.setdefault('emp_type', 'Full-time')
+            fields.setdefault('department', 'Engineering')
+            return Employee.objects.create(name=email, email=email, **fields)
+
+        self.person = person
+        self.dev = person('dev@example.com')
+        person('intern@example.com', emp_type='Intern', end_date=datetime.date(2020, 1, 1))
+        person('gone@example.com', status='Inactive')
+        person('sales@example.com', department='Sales')
+        person('')
+        person('DEV@example.com')  # a second record for the same person
+
+    def publish(self, hr=None, **body):
+        body = {'title': 'T <b>', 'message': 'M\nnext', 'audience': 'Everyone', 'priority': 'Normal', **body}
+        with mock.patch('hrms.views.start_email_job') as job:
+            res = self.client.post('/announcements', json.dumps(body), content_type='application/json',
+                                   HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'Bearer hr:{(hr or self.hr).id}')
+        return res, job
+
+    def recipients(self, **fields):
+        return sorted(e.lower() for e in recipient_emails(Announcement(title='t', message='m', **fields)))
+
+    def test_recipients_are_active_one_per_address_and_end_date_is_ignored(self):
+        self.assertEqual(self.recipients(audience='Everyone'), ['dev@example.com', 'intern@example.com', 'sales@example.com'])
+        self.assertEqual(self.recipients(audience='Interns'), ['intern@example.com'])
+        self.assertEqual(self.recipients(audience='Employees'), ['dev@example.com', 'sales@example.com'])
+        self.assertEqual(self.recipients(audience='Department', department='engineering'),
+                         ['dev@example.com', 'intern@example.com'])
+
+    def test_publishing_emails_only_when_asked(self):
+        res, job = self.publish(send_email=True)
+        self.assertEqual(res.status_code, 200)
+        job.assert_called_once_with(Announcement.objects.get().id)
+        res, job = self.publish(send_email=False)
+        job.assert_not_called()
+
+    def test_a_department_announcement_needs_a_department(self):
+        self.assertEqual(self.publish(audience='Department')[0].status_code, 400)
+        self.assertEqual(self.publish(audience='Nobody')[0].status_code, 400)
+        self.assertEqual(self.publish(title='  ')[0].status_code, 400)
+        self.assertFalse(Announcement.objects.exists())
+
+    def test_the_portal_shows_a_department_announcement_to_that_department_only(self):
+        self.publish(audience='Department', department='Sales')
+        self.assertFalse(Announcement.objects.filter(visible_to(self.dev)).exists())
+        self.assertTrue(Announcement.objects.filter(visible_to(Employee.objects.get(email='sales@example.com'))).exists())
+
+    @mock.patch('hrms.announcements.time.sleep')
+    @mock.patch('hrms.announcements.get_graph_token', return_value='token')
+    def test_sending_counts_successes_and_failures_and_escapes_text(self, _token, _sleep):
+        self.publish(send_email=False)
+        ann = Announcement.objects.get()
+        with mock.patch('hrms.newsletter_views._send_one', side_effect=[None, RuntimeError('refused'), Throttled(1), None]) as send:
+            send_announcement_emails(ann.id)
+        ann.refresh_from_db()
+        self.assertEqual((ann.email_total, ann.email_sent, ann.email_failed), (3, 2, 1))
+        body = send.call_args.args[4]
+        self.assertIn('T &lt;b&gt;', body)
+        self.assertIn('M<br>next', body)
+
+    @mock.patch('hrms.announcements.get_graph_token', side_effect=Exception('not configured'))
+    def test_a_missing_mailbox_is_shown_as_failures(self, _token):
+        self.publish(send_email=False)
+        ann = Announcement.objects.get()
+        with self.assertLogs('hrms.announcements', level='ERROR'):
+            send_announcement_emails(ann.id)
+        ann.refresh_from_db()
+        self.assertEqual((ann.email_total, ann.email_failed), (3, 3))
