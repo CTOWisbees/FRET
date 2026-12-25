@@ -42,6 +42,16 @@ def _run_midnight_birthday_loop():
     from django.db import close_old_connections
     from hrms.birthday_service import find_birthday_recipients_for_date, send_birthday_wish
 
+    # Ensure only one Gunicorn worker process holds the scheduler lock on Linux
+    try:
+        import fcntl
+        lock_fp = open('/tmp/wisbees_birthday_scheduler.lock', 'w')
+        fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:
+        pass
+    except OSError:
+        return
+
     # Small initial delay so Django & DB finish booting
     time.sleep(5)
 

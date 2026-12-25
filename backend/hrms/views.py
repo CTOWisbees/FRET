@@ -1784,9 +1784,12 @@ def edit_employee_view(request, emp_id):
                 dob, err = parse_date_of_birth(raw_dob)
                 if err:
                     return JsonResponse({'success': False, 'message': err}, status=400)
+                if emp.date_of_birth != dob:
+                    emp.last_birthday_wish_year = None
                 emp.date_of_birth = dob
             else:
                 emp.date_of_birth = None
+                emp.last_birthday_wish_year = None
         if data.get('status') is not None:
             emp.status = data.get('status')
         if 'is_manager' in data:
@@ -4233,9 +4236,12 @@ def update_profile_view(request):
                 dob, err = parse_date_of_birth(raw_dob)
                 if err:
                     return JsonResponse({'success': False, 'message': err}, status=400)
+                if target_user.date_of_birth != dob:
+                    target_user.last_birthday_wish_year = None
                 target_user.date_of_birth = dob
             else:
                 target_user.date_of_birth = None
+                target_user.last_birthday_wish_year = None
 
     if isinstance(target_user, Employee) and blood_group:
         allowed_groups = {'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'}

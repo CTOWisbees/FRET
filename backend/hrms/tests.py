@@ -630,3 +630,37 @@ class ProductionFixesTests(TestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertFalse(Employee.objects.filter(id=emp.id).exists())
+
+    def test_dob_change_resets_birthday_wish_year_and_banner_generates(self):
+        import json, tempfile
+        from pathlib import Path
+        from hrms.birthday_banner import create_birthday_banner
+        from hrms.birthday_service import find_birthday_recipients_for_date
+
+        today = datetime.date(2026, 12, 25)
+        emp = Employee.objects.create(
+            name='Riya Sharma',
+            email='riya@example.com',
+            status='Active',
+            date_of_birth=datetime.date(2000, 1, 1),
+            last_birthday_wish_year=2026,
+        )
+        acc = EmployeeAccount.objects.create(employee=emp, email=emp.email, must_change_password=False)
+        res = self.client.post(
+            '/profile/update',
+            json.dumps({'date_of_birth': '2000-12-25'}),
+            content_type='application/json',
+            HTTP_ACCEPT='application/json',
+            HTTP_AUTHORIZATION=f'Bearer emp:{acc.id}',
+        )
+        self.assertEqual(res.status_code, 200)
+        emp.refresh_from_db()
+        self.assertIsNone(emp.last_birthday_wish_year)
+        recipients = find_birthday_recipients_for_date(target_date=today, force=False)
+        self.assertTrue(any(r['email'] == 'riya@example.com' for r in recipients))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_png = Path(tmpdir) / 'banner.png'
+            create_birthday_banner(name='Riya Sharma', title='Software Engineer', output_path=str(out_png))
+            self.assertTrue(out_png.exists())
+            self.assertGreater(out_png.stat().st_size, 5000)

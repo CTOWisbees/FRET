@@ -182,7 +182,7 @@ def send_birthday_wish(user_data, force=False):
     is_vip = bool(user_data.get('is_superadmin') or 'jnana' in recipient_email.lower() or 'jnana' in name.lower())
 
     first_name = name.split()[0]
-    display_title = "Jnana Sir" if is_vip else first_name
+    display_title = "Jnana Sir" if is_vip else name
 
     print(f"[BirthdayService] Preparing wish for: {name} <{recipient_email}> (VIP={is_vip})...")
 
@@ -251,27 +251,104 @@ def send_birthday_wish(user_data, force=False):
     banner_attachment.add_header('Content-Disposition', 'attachment', filename="banner.png")
     msg_root.attach(banner_attachment)
 
-    # 5. SMTP Transmission
-    server, sender_email = get_smtp_connection()
-    try:
-        server.sendmail(sender_email, [recipient_email], msg_root.as_string())
-        server.quit()
-        print(f"[BirthdayService] SUCCESS! Birthday email successfully dispatched to: {recipient_email}")
-    except Exception as e:
-        try:
-            server.quit()
-        except Exception:
-            pass
-        raise e
-
-    # 6. Record last_birthday_wish_year to prevent duplicate delivery
+    # 5. Claim last_birthday_wish_year atomically before sending (when not force) to prevent multi-worker duplicates
     current_year = _ist_today().year
     model_name = user_data.get('model')
     user_id = user_data.get('id')
-    if model_name == 'Employee':
-        Employee.objects.filter(id=user_id).update(last_birthday_wish_year=current_year)
-    elif model_name == 'HR':
-        HR.objects.filter(id=user_id).update(last_birthday_wish_year=current_year)
+    if not force:
+        if model_name == 'Employee':
+            claimed = Employee.objects.filter(id=user_id).exclude(last_birthday_wish_year=current_year).update(last_birthday_wish_year=current_year)
+            if not claimed:
+                return {'success': True, 'skipped': True, 'email': recipient_email, 'name': name}
+        elif model_name == 'HR':
+            claimed = HR.objects.filter(id=user_id).exclude(last_birthday_wish_year=current_year).update(last_birthday_wish_year=current_year)
+            if not claimed:
+                return {'success': True, 'skipped': True, 'email': recipient_email, 'name': name}
+
+    # 6. Email Transmission (SMTP primary, Microsoft Graph API fallback)
+    sent = False
+    smtp_err = None
+    try:
+        server, sender_email = get_smtp_connection()
+        try:
+            server.sendmail(sender_email, [recipient_email], msg_root.as_string())
+            server.quit()
+            sent = True
+            print(f"[BirthdayService] SUCCESS (SMTP)! Birthday email dispatched to: {recipient_email}")
+        except Exception as e:
+            try:
+                server.quit()
+            except Exception:
+                pass
+            smtp_err = e
+    except Exception as e:
+        smtp_err = e
+
+    if not sent:
+        try:
+            import base64
+            import requests
+            from hrms.models import EmailConfig
+            from hrms.utils import get_graph_token
+            config = EmailConfig.objects.exclude(sender_email__isnull=True).exclude(sender_email='').first()
+            if config and config.sender_email and config.tenant_id and config.client_id and config.client_secret:
+                token = get_graph_token(None)
+                if token:
+                    attachments = [
+                        {
+                            "@odata.type": "#microsoft.graph.fileAttachment",
+                            "name": "banner.png",
+                            "contentType": "image/png",
+                            "contentId": "birthday_banner",
+                            "isInline": True,
+                            "contentBytes": base64.b64encode(banner_data).decode('ascii'),
+                        },
+                        {
+                            "@odata.type": "#microsoft.graph.fileAttachment",
+                            "name": pdf_filename,
+                            "contentType": "application/pdf",
+                            "contentBytes": base64.b64encode(pdf_data).decode('ascii'),
+                        },
+                        {
+                            "@odata.type": "#microsoft.graph.fileAttachment",
+                            "name": "banner.png",
+                            "contentType": "image/png",
+                            "contentBytes": base64.b64encode(banner_data).decode('ascii'),
+                        },
+                    ]
+                    payload = {
+                        "message": {
+                            "subject": subject,
+                            "body": {"contentType": "HTML", "content": html_body},
+                            "toRecipients": [{"emailAddress": {"address": recipient_email}}],
+                            "attachments": attachments,
+                        }
+                    }
+                    res = requests.post(
+                        f"https://graph.microsoft.com/v1.0/users/{config.sender_email}/sendMail",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                        timeout=20,
+                    )
+                    if res.status_code in (200, 202):
+                        sent = True
+                        print(f"[BirthdayService] SUCCESS (Graph)! Birthday email dispatched to: {recipient_email}")
+        except Exception as graph_err:
+            print(f"[BirthdayService] Graph fallback failed: {graph_err}")
+
+    if not sent:
+        if not force:
+            if model_name == 'Employee':
+                Employee.objects.filter(id=user_id).update(last_birthday_wish_year=None)
+            elif model_name == 'HR':
+                HR.objects.filter(id=user_id).update(last_birthday_wish_year=None)
+        raise RuntimeError(f"Failed to send birthday email to {recipient_email}: {smtp_err}")
+
+    if force:
+        if model_name == 'Employee':
+            Employee.objects.filter(id=user_id).update(last_birthday_wish_year=current_year)
+        elif model_name == 'HR':
+            HR.objects.filter(id=user_id).update(last_birthday_wish_year=current_year)
 
     return {
         'success': True,

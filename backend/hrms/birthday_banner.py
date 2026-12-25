@@ -67,23 +67,27 @@ def create_birthday_banner(name="Jnana Sir", title="Founder & Director", output_
         ])
         draw.ellipse([px - size, py - size, px + size, py + size], fill=color)
 
-    # 5. Fonts setup (Fallback to default if custom ttf not present)
-    font_large = None
-    font_medium = None
-    font_sub = None
-    font_small = None
+    # 5. Fonts setup (Cross-platform: Windows + Linux DejaVu + Pillow default size fallback)
+    def _load_font(candidates, size):
+        for path in candidates:
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+        try:
+            return ImageFont.load_default(size=size)
+        except Exception:
+            return ImageFont.load_default()
 
-    try:
-        # Check standard Windows fonts
-        font_large = ImageFont.truetype("arialbd.ttf", 64)
-        font_name = ImageFont.truetype("georgiab.ttf", 54)
-        font_sub = ImageFont.truetype("arial.ttf", 26)
-        font_small = ImageFont.truetype("arialbd.ttf", 20)
-    except Exception:
-        font_large = ImageFont.load_default()
-        font_name = font_large
-        font_sub = font_large
-        font_small = font_large
+    bold_sans = ["arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+    bold_serif = ["georgiab.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+    reg_sans = ["arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+
+    font_large = _load_font(bold_sans, 64)
+    name_size = 54 if len(str(name or "")) <= 20 else (44 if len(str(name or "")) <= 28 else 36)
+    font_name = _load_font(bold_serif, name_size)
+    font_sub = _load_font(reg_sans, 26)
+    font_small = _load_font(bold_sans, 20)
 
     # 6. Text Header
     top_label = "—  WISBEES CELEBRATES  —"
