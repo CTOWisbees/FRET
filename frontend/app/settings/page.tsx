@@ -48,6 +48,14 @@ function RoleJdDetail({ roleName, jd, onEdit, compact = false }: { roleName: str
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<'company' | 'email' | 'documents' | 'masterData' | 'hrAdmins'>('company');
+  const [isSuper, setIsSuper] = useState(false);
+  useEffect(() => {
+    try {
+      setIsSuper(Boolean(JSON.parse(localStorage.getItem('fret_user') || '{}').is_super));
+    } catch {
+      setIsSuper(false);
+    }
+  }, []);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Company State
@@ -506,6 +514,7 @@ export default function SettingsPage() {
               <span className="text-sm">👥</span>
               <span>Roles, Depts & Durations</span>
             </button>
+            {isSuper && (
             <button
               type="button"
               onClick={() => setActiveTab('hrAdmins')}
@@ -518,6 +527,7 @@ export default function SettingsPage() {
               <span className="text-sm">🔑</span>
               <span>HR Admins</span>
             </button>
+            )}
           </div>
 
           {/* ────────── 1. COMPANY TAB ────────── */}
@@ -1303,7 +1313,7 @@ export default function SettingsPage() {
           )}
 
           {/* ────────── 5. HR ADMINS TAB ────────── */}
-          {activeTab === 'hrAdmins' && (
+          {activeTab === 'hrAdmins' && isSuper && (
             <form onSubmit={handleCreateHr} className="stat-card p-6 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm max-w-xl">
               <div className="font-bold text-sm text-[var(--text)] border-b border-[var(--border)] pb-3">
                 Add an HR admin

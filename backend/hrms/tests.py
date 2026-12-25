@@ -491,7 +491,7 @@ class InviteOnlyHrTests(TestCase):
         self.assertFalse(HR.objects.filter(email='stranger@example.com').exists())
 
     def test_a_signed_in_hr_creates_another_hr_who_can_sign_in(self):
-        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        hr = HR.objects.create(name='Existing', email='existing@example.com', is_super=True)
         auth = {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
         body = {'name': 'Second HR', 'email': 'Second@Example.com', 'password': 'starting-pass', 'designation': 'HR Lead'}
         res = self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **auth)
@@ -502,7 +502,7 @@ class InviteOnlyHrTests(TestCase):
         self.assertTrue(res.json()['success'])
 
     def test_creating_an_hr_checks_the_input_and_who_is_asking(self):
-        hr = HR.objects.create(name='Existing', email='existing@example.com')
+        hr = HR.objects.create(name='Existing', email='existing@example.com', is_super=True)
         emp = Employee.objects.create(name='Staff', email='staff@example.com')
         account = EmployeeAccount.objects.create(employee=emp, email=emp.email, must_change_password=False)
 
@@ -520,6 +520,66 @@ class InviteOnlyHrTests(TestCase):
         self.assertEqual(create({**good, 'email': 'not-an-email'}, hr_token).status_code, 400)
         self.assertEqual(create({**good, 'email': 'EXISTING@example.com'}, hr_token).status_code, 400)
         self.assertEqual(HR.objects.count(), 1)
+
+
+class SuperHrTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.super = HR.objects.create(name='Super', email='hr@wisbees.com', is_super=True)
+        self.super.set_password('right-pass'); self.super.save()
+        self.plain = HR.objects.create(name='Plain', email='plain@example.com')
+        self.plain.set_password('plain-pass'); self.plain.save()
+
+    def auth(self, hr):
+        return {'HTTP_ACCEPT': 'application/json', 'HTTP_AUTHORIZATION': f'Bearer hr:{hr.id}'}
+
+    def create(self, hr, email='n@example.com'):
+        body = {'name': 'N', 'email': email, 'password': 'starting-pass'}
+        return self.client.post('/api/hr/create', json.dumps(body), content_type='application/json', **self.auth(hr))
+
+    def change_email(self, hr, **fields):
+        return self.client.post('/profile', fields, **self.auth(hr))
+
+    def test_only_the_super_hr_can_add_hr_admins(self):
+        self.assertEqual(self.create(self.plain).status_code, 403)
+        self.assertFalse(HR.objects.filter(email='n@example.com').exists())
+        self.assertEqual(self.create(self.super).status_code, 200)
+        self.assertFalse(HR.objects.get(email='n@example.com').is_super)
+
+    def test_the_default_admin_created_on_an_empty_database_is_super(self):
+        HR.objects.all().delete()
+        res = self.client.post('/login', json.dumps({'email': 'hr@wisbees.com', 'password': 'admin123', 'login_type': 'hr'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertTrue(res.json()['user']['is_super'])
+        self.assertTrue(HR.objects.get(email='hr@wisbees.com').is_super)
+
+    def test_the_super_hr_changes_the_sign_in_email_with_the_current_password(self):
+        res = self.change_email(self.super, email='Boss@Example.com', current_password='right-pass')
+        self.assertEqual(res.status_code, 200)
+        self.super.refresh_from_db()
+        self.assertEqual(self.super.email, 'boss@example.com')
+        res = self.client.post('/login', json.dumps({'email': 'boss@example.com', 'password': 'right-pass', 'login_type': 'hr'}),
+                               content_type='application/json', HTTP_ACCEPT='application/json')
+        self.assertTrue(res.json()['success'])
+
+    def test_email_change_checks_who_asks_the_password_and_the_address(self):
+        self.assertEqual(self.change_email(self.plain, email='x@example.com', current_password='plain-pass').status_code, 403)
+        self.assertEqual(self.change_email(self.super, email='x@example.com', current_password='wrong').status_code, 400)
+        self.assertEqual(self.change_email(self.super, email='plain@example.com', current_password='right-pass').status_code, 400)
+        self.assertEqual(self.change_email(self.super, email='not-an-email', current_password='right-pass').status_code, 400)
+        self.super.refresh_from_db(); self.plain.refresh_from_db()
+        self.assertEqual((self.super.email, self.plain.email), ('hr@wisbees.com', 'plain@example.com'))
+
+    def test_migration_marks_the_default_admin_super(self):
+        import importlib
+        from django.apps import apps as real_apps
+        HR.objects.all().delete()
+        other = HR.objects.create(name='First', email='first@example.com')
+        default = HR.objects.create(name='Default', email='hr@wisbees.com')
+        importlib.import_module('hrms.migrations.0013_hr_is_super').mark_first_hr_super(real_apps, None)
+        other.refresh_from_db(); default.refresh_from_db()
+        self.assertTrue(default.is_super)
+        self.assertFalse(other.is_super)
 
 
 class RateLimitTests(TestCase):
@@ -663,6 +723,8 @@ class ProductionFixesTests(TestCase):
     def test_create_hr_sends_credentials_email(self):
         import json
         from unittest import mock
+        self.hr.is_super = True  # only the super HR can add HR admins
+        self.hr.save()
         with mock.patch('hrms.views._send_hr_credentials_email', return_value=True) as mocked_mail:
             res = self.client.post(
                 '/api/hr/create',
