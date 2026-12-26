@@ -1,6 +1,7 @@
 """Who sees an announcement, who is emailed, and the background send."""
 import base64
 import logging
+import re
 import threading
 import time
 
@@ -48,8 +49,16 @@ def recipient_emails(announcement):
     return list(emails.values())
 
 
+def _linkify_urls(escaped_html):
+    return re.sub(
+        r'(https?://[^\s<>"\']+)',
+        r'<a href="\1" style="color:#047857;font-weight:600;text-decoration:underline;">\1</a>',
+        escaped_html,
+    )
+
+
 def _body(announcement, has_poster=False):
-    message = escape(announcement.message).replace('\n', '<br>')
+    message = _linkify_urls(escape(announcement.message).replace('\n', '<br>'))
     poster_html = (
         '<div style="margin:20px 0;"><img src="cid:announcement_poster" alt="WisBees Meeting Poster" '
         'style="max-width:640px;width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0;" /></div>'
