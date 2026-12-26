@@ -57,15 +57,9 @@ def _linkify_urls(escaped_html):
     )
 
 
-def _body(announcement, has_poster=False):
+def _body(announcement):
     message = _linkify_urls(escape(announcement.message).replace('\n', '<br>'))
-    poster_html = (
-        '<div style="margin:20px 0;"><img src="cid:announcement_poster" alt="WisBees Meeting Poster" '
-        'style="max-width:640px;width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0;" /></div>'
-        if has_poster else ''
-    )
     return (f'<h2>{escape(announcement.title)}</h2><p>{message}</p>'
-            f'{poster_html}'
             f'<p style="color:#666">Posted by {escape(announcement.posted_by or "HR Team")} on FRET.</p>')
 
 
@@ -93,21 +87,13 @@ def send_announcement_emails(announcement_id):
                 "@odata.type": "#microsoft.graph.fileAttachment",
                 "name": "WisBees_Meeting_Poster.png",
                 "contentType": "image/png",
-                "contentId": "announcement_poster",
-                "isInline": True,
-                "contentBytes": encoded,
-            },
-            {
-                "@odata.type": "#microsoft.graph.fileAttachment",
-                "name": "WisBees_Meeting_Poster.png",
-                "contentType": "image/png",
                 "contentBytes": encoded,
             },
         ]
     except Exception:
         logger.exception('Announcement %s: poster generation failed, sending text-only', announcement_id)
 
-    body = _body(announcement, has_poster=bool(attachments))
+    body = _body(announcement)
     try:
         sender = get_active_email_config().sender_email
         token, token_at = get_graph_token(), time.monotonic()
