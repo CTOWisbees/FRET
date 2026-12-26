@@ -1,4 +1,5 @@
 """Who sees an announcement, who is emailed, and the background send."""
+import base64
 import logging
 import threading
 import time
@@ -47,9 +48,15 @@ def recipient_emails(announcement):
     return list(emails.values())
 
 
-def _body(announcement):
+def _body(announcement, has_poster=False):
     message = escape(announcement.message).replace('\n', '<br>')
+    poster_html = (
+        '<div style="margin:20px 0;"><img src="cid:announcement_poster" alt="WisBees Meeting Poster" '
+        'style="max-width:640px;width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0;" /></div>'
+        if has_poster else ''
+    )
     return (f'<h2>{escape(announcement.title)}</h2><p>{message}</p>'
+            f'{poster_html}'
             f'<p style="color:#666">Posted by {escape(announcement.posted_by or "HR Team")} on FRET.</p>')
 
 
@@ -62,7 +69,36 @@ def send_announcement_emails(announcement_id):
     emails = recipient_emails(announcement)
     record.update(email_total=len(emails), email_sent=0, email_failed=0)
     subject = announcement.title if announcement.priority == 'Normal' else f'[{announcement.priority}] {announcement.title}'
-    body = _body(announcement)
+    attachments = None
+    try:
+        from hrms.announcement_poster import create_announcement_poster
+        poster_bytes = create_announcement_poster(
+            title=announcement.title,
+            message=announcement.message,
+            posted_by=announcement.posted_by or 'HR Team',
+            audience=announcement.department if announcement.audience == 'Department' and announcement.department else announcement.audience,
+        )
+        encoded = base64.b64encode(poster_bytes).decode('ascii')
+        attachments = [
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": "WisBees_Meeting_Poster.png",
+                "contentType": "image/png",
+                "contentId": "announcement_poster",
+                "isInline": True,
+                "contentBytes": encoded,
+            },
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": "WisBees_Meeting_Poster.png",
+                "contentType": "image/png",
+                "contentBytes": encoded,
+            },
+        ]
+    except Exception:
+        logger.exception('Announcement %s: poster generation failed, sending text-only', announcement_id)
+
+    body = _body(announcement, has_poster=bool(attachments))
     try:
         sender = get_active_email_config().sender_email
         token, token_at = get_graph_token(), time.monotonic()
@@ -79,7 +115,7 @@ def send_announcement_emails(announcement_id):
                 token, token_at = get_graph_token(), time.monotonic()
             for attempt in range(MAX_THROTTLE_RETRIES + 1):
                 try:
-                    _send_one(token, sender, email, subject, body)
+                    _send_one(token, sender, email, subject, body, attachments=attachments)
                     break
                 except Throttled as wait:
                     if attempt == MAX_THROTTLE_RETRIES:

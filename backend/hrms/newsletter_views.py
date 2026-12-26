@@ -70,13 +70,16 @@ class Throttled(Exception):
         self.retry_after = retry_after
 
 
-def _send_one(token, sender, to_email, subject, body_html):
+def _send_one(token, sender, to_email, subject, body_html, attachments=None):
+    message = {
+        "subject": subject,
+        "body": {"contentType": "HTML", "content": body_html},
+        "toRecipients": [{"emailAddress": {"address": to_email}}],
+    }
+    if attachments:
+        message["attachments"] = attachments
     payload = {
-        "message": {
-            "subject": subject,
-            "body": {"contentType": "HTML", "content": body_html},
-            "toRecipients": [{"emailAddress": {"address": to_email}}],
-        },
+        "message": message,
         "saveToSentItems": False,
     }
     r = requests.post(

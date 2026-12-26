@@ -797,6 +797,17 @@ class ProductionFixesTests(TestCase):
             self.assertTrue(out_png.exists())
             self.assertGreater(out_png.stat().st_size, 5000)
 
+    def test_announcement_meeting_poster_generates_png(self):
+        from hrms.announcement_poster import create_announcement_poster
+        png = create_announcement_poster(
+            title='Q4 All-Hands & Product Roadmap Meeting',
+            message='Agenda: 1. Q4 Goals 2. Engineering Roadmap 3. Intern Showcase',
+            posted_by='HR Team',
+            audience='Everyone',
+        )
+        self.assertTrue(png.startswith(b'\x89PNG'))
+        self.assertGreater(len(png), 10000)
+
 class EmployeeDeletionApprovalTests(TestCase):
     def setUp(self):
         cache.clear()
