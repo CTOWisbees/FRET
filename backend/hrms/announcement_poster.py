@@ -60,17 +60,18 @@ def _parse_meeting_fields(title, message):
     if not date_val:
         date_val = _ist_now().strftime("%d %b %Y")
     if not time_val:
-        time_val = "As Scheduled"
+        m_time = re.search(r'\b(\d{1,2}(?::\d{2})?\s*(?:AM|PM|am|pm))\b', raw)
+        time_val = m_time.group(1).upper() if m_time else "As Scheduled"
     if not venue_val:
         venue_val = "Online (Link in Mail)" if links else "WisBees Office / Online"
 
     if not agenda_items and title:
         agenda_items = [str(title).strip()]
 
-    # If a single long paragraph was passed, split into readable chunks
+    # Wrap cleanly without breaking URLs or hyphenated meeting codes mid-word
     expanded = []
     for item in agenda_items:
-        for chunk in textwrap.wrap(item, width=38):
+        for chunk in textwrap.wrap(item, width=44, break_long_words=False, break_on_hyphens=False):
             expanded.append(chunk)
     return date_val, time_val, venue_val, links, expanded[:12]
 
@@ -94,7 +95,7 @@ def create_announcement_poster(title, message, posted_by="HR Team", audience="Ev
 
     date_val, time_val, venue_val, links, agenda_items = _parse_meeting_fields(title, message)
 
-    # Title just below "Meeting Agenda" (centered)
+    # Title centered cleanly above "Meeting Agenda" (between illustration and heading)
     title_str = str(title or "").strip()
     if len(title_str) > 60:
         title_str = title_str[:57].rstrip() + "..."
@@ -104,15 +105,15 @@ def create_announcement_poster(title, message, posted_by="HR Team", audience="Ev
             tw = tb[2] - tb[0]
         except Exception:
             tw = len(title_str) * 16
-        draw.text(((1500 - tw) / 2, 1308), title_str, fill=(4, 120, 87), font=font_title)
+        draw.text(((1500 - tw) / 2, 1200), title_str, fill=(4, 120, 87), font=font_title)
 
-    # Date / Time / Venue on the template's blank lines (y ≈ 1348)
-    draw.text((145, 1345), date_val[:22], fill=(30, 41, 59), font=font_meta)
-    draw.text((610, 1345), time_val[:22], fill=(30, 41, 59), font=font_meta)
-    draw.text((1115, 1345), venue_val[:24], fill=(30, 41, 59), font=font_meta)
+    # Date / Time / Venue on the template's blank lines (underline at y=1382)
+    draw.text((148, 1344), date_val[:22], fill=(30, 41, 59), font=font_meta)
+    draw.text((622, 1344), time_val[:22], fill=(30, 41, 59), font=font_meta)
+    draw.text((1112, 1344), venue_val[:24], fill=(30, 41, 59), font=font_meta)
 
-    # Two-column Agenda bullet rows (6 left, 6 right)
-    row_ys = [1468, 1540, 1612, 1684, 1756, 1828]
+    # Two-column Agenda bullet rows (exact 64px spacing matching lines at 1501..1821)
+    row_ys = [1471, 1535, 1599, 1663, 1727, 1791]
     for idx, text in enumerate(agenda_items[:12]):
         col_x = 152 if idx < 6 else 812
         row_y = row_ys[idx % 6]
