@@ -72,11 +72,19 @@ class NumberedCanvas(canvas.Canvas):
         self.restoreState()
 
 
+def _format_ordinal_date(d):
+    day = d.day
+    suffix = 'th' if 11 <= day % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(day % 10, 'th')
+    return f"{day}{suffix} {d.strftime('%B')}"
+
+
 def generate_birthday_wishes_pdf(
     name="Jnana Ranjan Mohanty (Jnana Sir)",
     designation="Founder & Director",
     department="Management",
-    output_path=None
+    output_path=None,
+    is_vip=False,
+    birthday_date=None,
 ):
     """
     Generates a personalized Birthday Wishes PDF letter.
@@ -210,10 +218,11 @@ def generate_birthday_wishes_pdf(
 
     # 3. Recipient Details Box
     today_str = date.today().strftime("%B %d, %Y")
+    commemoration_str = _format_ordinal_date(birthday_date or date.today())
     recipient_html = f"""
-    <b>Honourable Recipient:</b> {name}<br/>
+    <b>Recipient:</b> {name}<br/>
     <b>Designation:</b> {designation} &bull; <b>Department:</b> {department}<br/>
-    <b>Date of Commemoration:</b> 28th October
+    <b>Date of Commemoration:</b> {commemoration_str}
     """
     recipient_table = Table(
         [[Paragraph(recipient_html, style_meta)]],
@@ -228,36 +237,51 @@ def generate_birthday_wishes_pdf(
     story.append(Spacer(1, 18))
 
     # 4. Salutation
-    story.append(Paragraph(f"Respected {name},", style_salutation))
+    salutation_text = f"Respected {name}," if is_vip else f"Dear {name},"
+    story.append(Paragraph(salutation_text, style_salutation))
     story.append(Spacer(1, 8))
 
     # 5. Core Letter Body
-    p1 = (
-        "On this joyful and auspicious occasion of your <b>Birthday</b>, the entire <b>WisBees family</b>—including "
-        "the management team, executive personnel, developers, researchers, and interns—comes together to extend "
-        "our warmest, most heartfelt birthday greetings and felicitations!"
-    )
+    if is_vip:
+        p1 = (
+            "On this joyful and auspicious occasion of your <b>Birthday</b>, the entire <b>WisBees family</b>—including "
+            "the management team, executive personnel, developers, researchers, and interns—comes together to extend "
+            "our warmest, most heartfelt birthday greetings and felicitations!"
+        )
+        p2 = (
+            "Your visionary leadership, strategic foresight, and boundless enthusiasm serve as a beacon of guidance "
+            "for our entire organization. Under your mentorship, each team member is inspired to aim higher, learn "
+            "tirelessly, and strive for excellence every single day. Your belief in cultivating innovation and nurturing talent "
+            "has laid the solid foundation upon which WisBees proudly thrives."
+        )
+        p3 = (
+            "Today, we take a moment not only to celebrate your special milestone, but also to express our deepest gratitude "
+            "for your relentless commitment, patience, and encouraging support across all our initiatives and projects."
+        )
+        p4 = (
+            "As you celebrate another glorious year around the sun, we pray for your <b>vibrant health, lasting happiness, "
+            "unmatched peace of mind, and tremendous prosperity</b>. May the coming year reward you with groundbreaking "
+            "successes and the fulfillment of all your aspirations."
+        )
+    else:
+        p1 = (
+            "On this joyful occasion of your <b>Birthday</b>, the entire <b>WisBees family</b> comes together to extend "
+            "our warmest, most heartfelt birthday greetings and best wishes!"
+        )
+        p2 = (
+            "We truly appreciate your dedication, energy, and valuable contributions to our team. Your hard work and "
+            "collaborative spirit make WisBees a stronger and more inspiring workplace every single day."
+        )
+        p3 = (
+            "May this special day bring you happiness, good health, and memorable moments with your loved ones, and may "
+            "the year ahead be filled with exciting growth and milestone achievements."
+        )
+        p4 = (
+            "Wishing you a <b>Wonderful Birthday</b> and a bright, successful year ahead!"
+        )
     story.append(Paragraph(p1, style_body))
-
-    p2 = (
-        "Your visionary leadership, strategic foresight, and boundless enthusiasm serve as a beacon of guidance "
-        "for our entire organization. Under your mentorship, each team member is inspired to aim higher, learn "
-        "tirelessly, and strive for excellence every single day. Your belief in cultivating innovation and nurturing talent "
-        "has laid the solid foundation upon which WisBees proudly thrives."
-    )
     story.append(Paragraph(p2, style_body))
-
-    p3 = (
-        "Today, we take a moment not only to celebrate your special milestone, but also to express our deepest gratitude "
-        "for your relentless commitment, patience, and encouraging support across all our initiatives and projects."
-    )
     story.append(Paragraph(p3, style_body))
-
-    p4 = (
-        "As you celebrate another glorious year around the sun, we pray for your <b>vibrant health, lasting happiness, "
-        "unmatched peace of mind, and tremendous prosperity</b>. May the coming year reward you with groundbreaking "
-        "successes and the fulfillment of all your aspirations."
-    )
     story.append(Paragraph(p4, style_body))
 
     story.append(Spacer(1, 16))

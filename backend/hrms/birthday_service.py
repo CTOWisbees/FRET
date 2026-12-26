@@ -179,7 +179,7 @@ def send_birthday_wish(user_data, force=False):
     name = user_data['name']
     designation = user_data.get('designation') or ('Director' if user_data.get('is_superadmin') else 'Team Member')
     department = user_data.get('department') or 'WisBees'
-    is_vip = bool(user_data.get('is_superadmin') or 'jnana' in recipient_email.lower() or 'jnana' in name.lower())
+    is_vip = bool('jnana' in recipient_email.lower() or 'jnana' in name.lower())
 
     first_name = name.split()[0]
     display_title = "Jnana Sir" if is_vip else name
@@ -200,7 +200,9 @@ def send_birthday_wish(user_data, force=False):
         name=name,
         designation=designation,
         department=department,
-        output_path=str(pdf_path)
+        output_path=str(pdf_path),
+        is_vip=is_vip,
+        birthday_date=_ist_today(),
     )
 
     # 2. Email Construction (MIMEMultipart 'related' for inline image + attachments)
