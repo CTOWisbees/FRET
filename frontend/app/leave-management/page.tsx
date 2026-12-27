@@ -44,8 +44,13 @@ export default function LeaveManagementPage() {
     managed_department: ''
   });
 
+  // Read after mount: reading storage while rendering makes the first client render differ from
+  // the server's, and React then rebuilds the page and drops dark mode.
+  const [tokenIsHr, setTokenIsHr] = useState(false);
+
   // 1. Instantly hydrate cached leaves and user for 0ms initial render
   useEffect(() => {
+    setTokenIsHr(Boolean(localStorage.getItem('fret_token')?.startsWith('hr:')));
     try {
       const cached = localStorage.getItem('fret_leaves_cache');
       if (cached) {
@@ -165,7 +170,7 @@ export default function LeaveManagementPage() {
 
   const isSuperAdmin = Boolean(serverMeta.is_superadmin || currentUser?.is_superadmin);
   const isManager = Boolean(serverMeta.is_manager || currentUser?.is_manager);
-  const isHr = Boolean(serverMeta.is_hr || currentUser?.role === 'hr' || (typeof window !== 'undefined' && localStorage.getItem('fret_token')?.startsWith('hr:')));
+  const isHr = Boolean(serverMeta.is_hr || currentUser?.role === 'hr' || tokenIsHr);
 
   const departments = Array.from(new Set(leaveRequests.map(l => l.department).filter(Boolean))) as string[];
 

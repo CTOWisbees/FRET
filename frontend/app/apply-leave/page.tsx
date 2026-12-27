@@ -106,8 +106,8 @@ export default function ApplyLeavePage() {
           {/* Workflow Routing Info Banner */}
           <div className={`p-4 rounded-2xl border flex items-start gap-3 text-xs ${
             employee?.is_manager
-              ? 'bg-purple-500/10 border-purple-500/20 text-purple-700'
-              : 'bg-amber-500/10 border-amber-500/20 text-amber-800'
+              ? 'bg-purple-500/10 border-purple-500/20 text-purple-700 [[data-theme=dark]_&]:text-purple-300'
+              : 'bg-amber-500/10 border-amber-500/20 text-amber-800 [[data-theme=dark]_&]:text-amber-300'
           }`}>
             <Clock className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <div>

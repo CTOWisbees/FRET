@@ -18,9 +18,8 @@ export default function LoginPage() {
   const router = useRouter();
 
   useEffect(() => {
-    const savedTheme = (localStorage.getItem('theme') as 'light' | 'dark') || 'light';
-    setTheme(savedTheme);
-    document.documentElement.setAttribute('data-theme', savedTheme);
+    // layout.tsx has already applied the saved choice, or the device's preference.
+    setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
   }, []);
 
   const toggleTheme = () => {

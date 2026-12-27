@@ -229,7 +229,7 @@ export default function AttendanceManagementPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search employee or intern..."
-                  className="form-control pl-9 text-xs"
+                  className="form-control !pl-9 text-xs"
                 />
               </div>
             </div>

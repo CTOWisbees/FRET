@@ -404,20 +404,20 @@ export default function EmployeeDashboardPage() {
               {/* Side-by-Side Rounded Timestamp Cards */}
               <div className="space-y-3 my-2">
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="py-5 px-3 bg-[#F8FAFC] border border-[#F1F5F9] rounded-2xl flex flex-col items-center justify-center">
-                    <div className="text-2xl sm:text-3xl font-black tracking-widest text-[#1E293B] font-mono">
+                  <div className="py-5 px-3 bg-[var(--bg)] border border-[var(--border)] rounded-2xl flex flex-col items-center justify-center">
+                    <div className="text-xl font-black text-[var(--text)] font-mono whitespace-nowrap">
                       {todayAttendance.check_in || '-- : --'}
                     </div>
-                    <div className="text-[11px] font-bold text-[#64748B] tracking-wider uppercase mt-2">
+                    <div className="text-[11px] font-bold text-[var(--text3)] tracking-wider uppercase mt-2">
                       CHECK IN
                     </div>
                   </div>
 
-                  <div className="py-5 px-3 bg-[#F8FAFC] border border-[#F1F5F9] rounded-2xl flex flex-col items-center justify-center">
-                    <div className="text-2xl sm:text-3xl font-black tracking-widest text-[#1E293B] font-mono">
+                  <div className="py-5 px-3 bg-[var(--bg)] border border-[var(--border)] rounded-2xl flex flex-col items-center justify-center">
+                    <div className="text-xl font-black text-[var(--text)] font-mono whitespace-nowrap">
                       {todayAttendance.check_out || '-- : --'}
                     </div>
-                    <div className="text-[11px] font-bold text-[#64748B] tracking-wider uppercase mt-2">
+                    <div className="text-[11px] font-bold text-[var(--text3)] tracking-wider uppercase mt-2">
                       CHECK OUT
                     </div>
                   </div>
