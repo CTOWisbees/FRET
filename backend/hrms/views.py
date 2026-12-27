@@ -129,6 +129,9 @@ def safe_timestamp_ms(dt):
     except Exception:
         return None
 
+def format_local_date(dt):
+    return to_safe_datetime(dt).strftime('%d %b %Y') if dt else None
+
 def format_local_time(dt):
     if not dt:
         return None
@@ -1026,7 +1029,7 @@ def employee_dashboard_view(request):
                 'from_date': lr.from_date.strftime('%d %b %Y') if lr.from_date else '',
                 'to_date': lr.to_date.strftime('%d %b %Y') if lr.to_date else '',
                 'days': ((lr.to_date - lr.from_date).days + 1) if lr.to_date and lr.from_date else 1,
-                'applied_on': lr.applied_on.strftime('%d %b %Y') if lr.applied_on else '',
+                'applied_on': format_local_date(lr.applied_on) if lr.applied_on else '',
                 'status': lr.status or 'Pending'
             } for lr in leave_request_list]
         })
@@ -1134,7 +1137,7 @@ def api_employee_me(request):
         'reporting_manager_department': employee.reporting_manager.department if employee.reporting_manager else None,
         'reporting_manager_email': employee.reporting_manager.email if employee.reporting_manager else None,
         'nda_submitted': bool(employee.nda_submitted),
-        'nda_submitted_at': employee.nda_submitted_at.strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
+        'nda_submitted_at': to_safe_datetime(employee.nda_submitted_at).strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
         'nda_signature': employee.nda_signature or '',
         'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
         'has_photo': bool(employee.profile_pic_data),
@@ -2117,7 +2120,7 @@ def employee_profile_view(request):
                 'managed_department': employee.managed_department or '',
                 'is_superadmin': bool(employee.is_superadmin),
                 'nda_submitted': bool(employee.nda_submitted),
-                'nda_submitted_at': employee.nda_submitted_at.strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
+                'nda_submitted_at': to_safe_datetime(employee.nda_submitted_at).strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
                 'nda_signature': employee.nda_signature or '',
                 'joining_date': employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '',
                 'has_photo': bool(employee.profile_pic_data),
@@ -3464,7 +3467,7 @@ def leave_management(request):
                 'days': days,
                 'reason': lr.reason or '',
                 'status': lr.status or 'Pending',
-                'applied_on': lr.applied_on.strftime('%d %b %Y') if lr.applied_on else '',
+                'applied_on': format_local_date(lr.applied_on) if lr.applied_on else '',
                 'approved_by': lr.approved_by or '',
                 'approved_by_role': lr.approved_by_role or '',
                 'rejection_reason': lr.rejection_reason or '',
@@ -4114,7 +4117,7 @@ def apply_leave(request):
                 'from_date': lr.from_date.strftime('%d %b %Y') if lr.from_date else '',
                 'to_date': lr.to_date.strftime('%d %b %Y') if lr.to_date else '',
                 'days': ((lr.to_date - lr.from_date).days + 1) if lr.to_date and lr.from_date else 1,
-                'applied_on': lr.applied_on.strftime('%d %b %Y') if lr.applied_on else '',
+                'applied_on': format_local_date(lr.applied_on) if lr.applied_on else '',
                 'status': lr.status or 'Pending',
                 'reason': lr.reason or '',
                 'approved_by': lr.approved_by or '',
@@ -5348,7 +5351,7 @@ def api_nda_submit(request):
         'success': True,
         'message': 'Non-Disclosure Agreement (NDA) successfully submitted, signed, and uploaded!',
         'nda_submitted': True,
-        'nda_submitted_at': employee.nda_submitted_at.strftime('%d %b %Y, %I:%M %p'),
+        'nda_submitted_at': to_safe_datetime(employee.nda_submitted_at).strftime('%d %b %Y, %I:%M %p'),
         'nda_signature': employee.nda_signature,
         'nda_doc_name': employee.nda_doc_name,
         'has_nda_doc': bool(employee.nda_doc_data),
@@ -5365,7 +5368,7 @@ def api_nda_status(request):
     return JsonResponse({
         'success': True,
         'nda_submitted': bool(employee.nda_submitted),
-        'nda_submitted_at': employee.nda_submitted_at.strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
+        'nda_submitted_at': to_safe_datetime(employee.nda_submitted_at).strftime('%d %b %Y, %I:%M %p') if employee.nda_submitted_at else None,
         'nda_signature': employee.nda_signature or '',
         'nda_doc_name': employee.nda_doc_name or None,
         'has_nda_doc': bool(employee.nda_doc_data),

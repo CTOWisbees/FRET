@@ -990,3 +990,12 @@ class LeaveInputAndDateTests(TestCase):
         self.assertEqual(self.apply('2026-12-29', '2026-12-31').status_code, 400)
         LeaveRequest.objects.update(status='Rejected')
         self.assertEqual(self.apply('2026-12-28', '2026-12-29').status_code, 200)
+
+    def test_applied_on_is_the_india_date(self):
+        # 01:00 on 22 Dec in India is still 21 Dec in UTC.
+        LeaveRequest.objects.create(
+            employee=self.emp, from_date=datetime.date(2026, 12, 28), to_date=datetime.date(2026, 12, 28),
+            applied_on=datetime.datetime(2026, 12, 21, 19, 30, tzinfo=datetime.timezone.utc),
+        )
+        history = self.client.get('/apply-leave?format=json', **self.auth).json()['leave_history']
+        self.assertEqual(history[0]['applied_on'], '22 Dec 2026')
