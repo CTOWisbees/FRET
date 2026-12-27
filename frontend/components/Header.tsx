@@ -50,6 +50,9 @@ export default function Header({
 }) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   
+  const [isHr, setIsHr] = useState<boolean>(false);
+  const [empAnnouncements, setEmpAnnouncements] = useState<any[]>([]);
+
   // Notification states
   const [notifications, setNotifications] = useState<TenureNotification[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -86,14 +89,32 @@ export default function Header({
     }
   };
 
-  // Fetch tenure notifications
+  // Fetch notifications: HR gets tenure alerts; Employees get announcements only
   const fetchNotifications = async () => {
-    // Tenure alerts are for HR only; the server refuses employees.
+    let hrRole = false;
     try {
-      if (JSON.parse(localStorage.getItem('fret_user') || '{}').role !== 'hr') return;
+      hrRole = JSON.parse(localStorage.getItem('fret_user') || '{}').role === 'hr';
     } catch {
+      hrRole = false;
+    }
+    setIsHr(hrRole);
+
+    if (!hrRole) {
+      try {
+        setLoadingNotifs(true);
+        const res = await api.get('/announcements', { headers: { Accept: 'application/json' } });
+        const list = res.data?.announcements || [];
+        setEmpAnnouncements(list);
+        setTotalCount(list.length);
+        setUrgentCount(list.filter((a: any) => a.priority === 'Urgent' || a.priority === 'Important').length);
+      } catch (err) {
+        console.warn('Failed to load announcements:', err);
+      } finally {
+        setLoadingNotifs(false);
+      }
       return;
     }
+
     try {
       setLoadingNotifs(true);
       const res = await api.get('/api/notifications/tenure');
@@ -177,7 +198,7 @@ export default function Header({
                 ? 'bg-[var(--hover)] border-[var(--accent)] text-[var(--accent)]' 
                 : 'border-[var(--border)] bg-[var(--bg2)] text-[var(--text2)] hover:bg-[var(--hover)] hover:text-[var(--text)]'
             }`}
-            title="Internship & Tenure Expiry Alerts"
+            title={isHr ? 'Internship & Tenure Expiry Alerts' : 'Announcements'}
           >
             <Bell className={`w-4 h-4 ${urgentCount > 0 ? 'text-amber-500 animate-wiggle' : ''}`} />
             {totalCount > 0 && (
@@ -192,7 +213,68 @@ export default function Header({
           </button>
 
           {/* Notification Popover Dropdown */}
-          {isNotifOpen && (
+          {isNotifOpen && !isHr && (
+            <div className="absolute right-0 mt-2 w-[340px] sm:w-[410px] bg-[var(--bg2)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 overflow-hidden text-[var(--text)] animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="p-3.5 sm:p-4 border-b border-[var(--border)] bg-[var(--bg3)] flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <div className="p-1.5 rounded-lg bg-[var(--accent)]/10 text-[var(--accent)]">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--text)] leading-tight">Announcements</h3>
+                    <p className="text-[11px] text-[var(--text2)]">Latest notices from HR</p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-1">
+                  <button
+                    onClick={fetchNotifications}
+                    className="p-1.5 rounded-lg text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--hover)] transition"
+                    title="Refresh Announcements"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingNotifs ? 'animate-spin text-[var(--accent)]' : ''}`} />
+                  </button>
+                  <button
+                    onClick={() => setIsNotifOpen(false)}
+                    className="p-1.5 rounded-lg text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--hover)] transition"
+                    title="Close"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-[360px] overflow-y-auto divide-y divide-[var(--border)]">
+                {empAnnouncements.length === 0 ? (
+                  <div className="p-8 text-center">
+                    <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
+                    <p className="text-xs font-semibold text-[var(--text)]">No Announcements</p>
+                    <p className="text-[11px] text-[var(--text2)] mt-0.5">You are all caught up.</p>
+                  </div>
+                ) : (
+                  empAnnouncements.slice(0, 10).map((ann: any) => (
+                    <div key={ann.id} className="p-3.5 hover:bg-[var(--hover)]/50 transition">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-bold text-[var(--text)] leading-snug">{ann.title}</p>
+                        {ann.priority && ann.priority !== 'Normal' && (
+                          <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full shrink-0 ${
+                            ann.priority === 'Urgent' ? 'bg-rose-500/15 text-rose-500' : 'bg-amber-500/15 text-amber-500'
+                          }`}>
+                            {ann.priority}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[var(--text2)] mt-1 line-clamp-2">{ann.message}</p>
+                      <p className="text-[10px] text-[var(--text3)] mt-1.5">
+                        {ann.posted_by || 'HR Team'}{ann.created_at ? ` • ${ann.created_at}` : ''}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {isNotifOpen && isHr && (
             <div className="absolute right-0 mt-2 w-[340px] sm:w-[410px] bg-[var(--bg2)] border border-[var(--border)] rounded-2xl shadow-2xl z-50 overflow-hidden text-[var(--text)] animate-in fade-in slide-in-from-top-2 duration-200">
               {/* Dropdown Header */}
               <div className="p-3.5 sm:p-4 border-b border-[var(--border)] bg-[var(--bg3)] flex items-center justify-between">
