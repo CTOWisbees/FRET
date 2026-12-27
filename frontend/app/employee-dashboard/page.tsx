@@ -530,7 +530,7 @@ export default function EmployeeDashboardPage() {
             <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 shadow-sm flex items-center justify-between">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text3)]">
-                  Awaiting HR Approval
+                  Awaiting Approval
                 </div>
                 <div className="text-2xl font-extrabold text-[var(--text)] my-1 font-['Plus_Jakarta_Sans']">
                   {stats.pending_leaves ?? 0}
