@@ -53,46 +53,46 @@
 }
 
 [data-theme="dark"] {
-    --bg-left: #0B1120;
-    --bg-right: #0F172A;
-    --text-main: #F8FAFC;
-    --text-muted: #94A3B8;
-    --border-color: #1E293B;
-    --input-bg: #0F172A;
+    --bg-left: #000000;
+    --bg-right: #09090B;
+    --text-main: #FAFAFA;
+    --text-muted: #A1A1AA;
+    --border-color: #27272A;
+    --input-bg: #09090B;
     --primary: #10B981;
     --primary-hover: #34D399;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
-    --shadow-md: 0 12px 24px -8px rgba(0, 0, 0, 0.4);
-    --btn-text: #0F172A;
-    --toggle-bg: #1E293B;
-    --toggle-active: #334155;
-    --error-bg: rgba(220, 38, 38, 0.1);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.7);
+    --shadow-md: 0 12px 24px -8px rgba(0, 0, 0, 0.65);
+    --btn-text: #09090B;
+    --toggle-bg: #18181B;
+    --toggle-active: #27272A;
+    --error-bg: rgba(220, 38, 38, 0.12);
     --error-text: #F87171;
-    --success-bg: rgba(22, 163, 74, 0.1);
+    --success-bg: rgba(22, 163, 74, 0.12);
     --success-text: #4ADE80;
-    --dot-color: rgba(248, 250, 252, 0.06);
+    --dot-color: rgba(250, 250, 250, 0.06);
 
-    --bg: #0F141B;
-    --bg2: #161D26;
-    --bg3: #202A36;
-    --surface: #161D26;
-    --surface2: #202A36;
-    --border: rgba(255, 255, 255, .08);
-    --header-bg: rgba(22, 29, 38, 0.75);
+    --bg: #050507;
+    --bg2: #0C0C0F;
+    --bg3: #141418;
+    --surface: #0C0C0F;
+    --surface2: #141418;
+    --border: rgba(255, 255, 255, 0.09);
+    --header-bg: rgba(5, 5, 7, 0.85);
     --accent: #0E9F6E;
     --accent2: #0A7A54;
     --accent3: #2563C9;
     --green: #10B981;
     --red: #EF4444;
     --yellow: #F59E0B;
-    --text: #F8FAFC;
-    --text2: #CBD5E1;
-    --text3: #94A3B8;
-    --sidebar: #0B1117;
-    --sidebar-hover: #18222D;
+    --text: #FAFAFA;
+    --text2: #D4D4D8;
+    --text3: #A1A1AA;
+    --sidebar: #000000;
+    --sidebar-hover: #141418;
     --sidebar-active: #0E9F6E;
-    --card-border: #2A3645;
-    --hover: #243241;
+    --card-border: #27272A;
+    --hover: #18181B;
 }
 
 /* Base GitHub Heatmap CSS */
@@ -734,13 +734,9 @@ select.form-control { cursor: pointer; }
 }
 .btn-icon:hover { background: var(--surface2); color: var(--text); }
 
-/* ── SIDEBAR LOGO DARK MODE INVERT ── */
+/* ── SIDEBAR LOGO ── */
 .sidebar-company-logo {
   filter: none;
-  transition: filter 0.3s ease;
-}
-[data-theme="dark"] .sidebar-company-logo {
-  filter: brightness(0) invert(1);
 }
 
 /* ── HIDE SCROLLBARS GLOBALLY WHILE RETAINING SCROLL ── */
