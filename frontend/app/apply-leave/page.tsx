@@ -7,6 +7,7 @@ import { Calendar, Send, CheckCircle2, AlertCircle, ArrowLeft, Clock } from 'luc
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 
 export default function ApplyLeavePage() {
   const [employee, setEmployee] = useState<any>(null);
@@ -38,6 +39,7 @@ export default function ApplyLeavePage() {
   useEffect(() => {
     loadData();
   }, []);
+  useRefreshOnReturn(loadData);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

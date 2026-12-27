@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
+import StaleDataWarning from '@/components/StaleDataWarning';
 import {
   CalendarCheck, Calendar, Clock, PlaneTakeoff, CheckCircle2,
   AlertCircle, Megaphone, UserCircle2, ArrowUp, ArrowRight,
@@ -17,6 +18,7 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, Legend, CartesianGrid
 } from 'recharts';
 import { api } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 
 // Attendance days follow India time (UTC+5:30, no daylight saving), as on the server.
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -32,6 +34,7 @@ export default function EmployeeDashboardPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [alertIsError, setAlertIsError] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [liveDuration, setLiveDuration] = useState<string>('');
@@ -61,6 +64,7 @@ export default function EmployeeDashboardPage() {
       if (res.data && res.data.authenticated) {
         setData(res.data);
         localStorage.setItem('fret_dashboard_cache', JSON.stringify(res.data));
+        setLoadFailed(false);
         if (res.data.employee) {
           localStorage.setItem('fret_user', JSON.stringify(res.data.employee));
           setCachedUser(res.data.employee);
@@ -70,6 +74,7 @@ export default function EmployeeDashboardPage() {
       }
     } catch (err: any) {
       console.error('Failed to load employee dashboard:', err);
+      if (err.response?.status !== 401) setLoadFailed(true);
       if (err.response?.status === 401) {
         try {
           const meRes = await api.get('/api/employee/me');
@@ -90,6 +95,7 @@ export default function EmployeeDashboardPage() {
   useEffect(() => {
     fetchDashboardData();
   }, []);
+  useRefreshOnReturn(fetchDashboardData);
 
   const todayAttendance = data?.today_attendance || {};
 
@@ -262,6 +268,8 @@ export default function EmployeeDashboardPage() {
 
         <main className="p-4 sm:p-8 flex-1 overflow-y-auto space-y-6 max-w-7xl mx-auto w-full">
           {/* Flash Alert Banner */}
+          {loadFailed && <StaleDataWarning onRetry={fetchDashboardData} />}
+
           {alertMessage && (alertIsError ? (
             <div role="alert" className="flex items-center space-x-2 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-sm font-medium animate-fadeIn">
               <AlertCircle className="w-4 h-4 text-red-600" />

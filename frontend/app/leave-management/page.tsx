@@ -22,6 +22,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { api, getApiUrl } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 
 export default function LeaveManagementPage() {
   const [leaveRequests, setLeaveRequests] = useState<any[]>([]);
@@ -65,9 +66,10 @@ export default function LeaveManagementPage() {
     }
   }, []);
 
-  const fetchLeaves = async () => {
+  // quiet: keep the list on screen while reloading it in the background
+  const fetchLeaves = async (quiet?: unknown) => {
     try {
-      setLoading(true);
+      if (quiet !== true) setLoading(true);
       const res = await api.get('/api/leave-management');
       if (res.data) {
         setLeaveRequests(res.data.leaves || []);
@@ -90,6 +92,7 @@ export default function LeaveManagementPage() {
   useEffect(() => {
     fetchLeaves();
   }, []);
+  useRefreshOnReturn(() => fetchLeaves(true));
 
   const handleApprove = async (id: number, employeeName: string) => {
     if (!confirm(`Are you sure you want to approve leave for ${employeeName}? An official approval letter PDF will be generated and emailed to the employee.`)) {
