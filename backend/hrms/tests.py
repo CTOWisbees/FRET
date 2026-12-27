@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from hrms.announcements import recipient_emails, send_announcement_emails, visible_to
 from hrms.newsletter_views import Throttled
-from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
+from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest, LeaveRequest
 
 
 class CheckinCheckoutTests(TestCase):
@@ -965,3 +965,45 @@ class AnnouncementEmailTests(TestCase):
             send_announcement_emails(ann.id)
         ann.refresh_from_db()
         self.assertEqual((ann.email_total, ann.email_failed), (3, 3))
+
+
+class LeaveInputAndDateTests(TestCase):
+    """What an employee can submit, and the date they are shown for it."""
+
+    def setUp(self):
+        self.emp = Employee.objects.create(name='Leave Taker', email='leave@example.com')
+        account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+        self.auth = {'HTTP_X_USER_AUTH': f'emp:{account.id}', 'HTTP_ACCEPT': 'application/json'}
+
+    def apply(self, start, end):
+        return self.client.post(
+            '/apply-leave', json.dumps({'from_date': start, 'to_date': end, 'reason': 'r'}),
+            content_type='application/json', **self.auth,
+        )
+
+    def test_end_before_start_is_refused(self):
+        self.assertEqual(self.apply('2026-12-30', '2026-12-28').status_code, 400)
+        self.assertEqual(LeaveRequest.objects.count(), 0)
+
+    def test_overlapping_dates_are_refused_unless_the_earlier_one_was_rejected(self):
+        self.assertEqual(self.apply('2026-12-28', '2026-12-29').status_code, 200)
+        self.assertEqual(self.apply('2026-12-29', '2026-12-31').status_code, 400)
+        LeaveRequest.objects.update(status='Rejected')
+        self.assertEqual(self.apply('2026-12-28', '2026-12-29').status_code, 200)
+
+    def test_applied_on_is_the_india_date(self):
+        # 01:00 on 22 Dec in India is still 21 Dec in UTC.
+        LeaveRequest.objects.create(
+            employee=self.emp, from_date=datetime.date(2026, 12, 28), to_date=datetime.date(2026, 12, 28),
+            applied_on=datetime.datetime(2026, 12, 21, 19, 30, tzinfo=datetime.timezone.utc),
+        )
+        history = self.client.get('/apply-leave?format=json', **self.auth).json()['leave_history']
+        self.assertEqual(history[0]['applied_on'], '22 Dec 2026')
+
+
+class SettingsWithoutLetterheadTests(TestCase):
+    def test_settings_data_loads_before_any_letterhead_is_uploaded(self):
+        hr = HR(name='H', email='h@example.com'); hr.set_password('x'); hr.save()
+        with mock.patch('os.path.exists', return_value=False):
+            res = self.client.get('/settings', HTTP_ACCEPT='application/json', HTTP_X_USER_AUTH=f'hr:{hr.id}')
+        self.assertEqual(res.status_code, 200)

@@ -7,6 +7,7 @@ import { Calendar, Send, CheckCircle2, AlertCircle, ArrowLeft, Clock } from 'luc
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 
 export default function ApplyLeavePage() {
   const [employee, setEmployee] = useState<any>(null);
@@ -38,6 +39,7 @@ export default function ApplyLeavePage() {
   useEffect(() => {
     loadData();
   }, []);
+  useRefreshOnReturn(loadData);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,8 +106,8 @@ export default function ApplyLeavePage() {
           {/* Workflow Routing Info Banner */}
           <div className={`p-4 rounded-2xl border flex items-start gap-3 text-xs ${
             employee?.is_manager
-              ? 'bg-purple-500/10 border-purple-500/20 text-purple-700'
-              : 'bg-amber-500/10 border-amber-500/20 text-amber-800'
+              ? 'bg-purple-500/10 border-purple-500/20 text-purple-700 [[data-theme=dark]_&]:text-purple-300'
+              : 'bg-amber-500/10 border-amber-500/20 text-amber-800 [[data-theme=dark]_&]:text-amber-300'
           }`}>
             <Clock className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <div>
@@ -170,6 +172,7 @@ export default function ApplyLeavePage() {
                   type="date"
                   required
                   value={toDate}
+                  min={fromDate || undefined}
                   onChange={(e) => setToDate(e.target.value)}
                   className="w-full px-4 py-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-sm font-medium text-[var(--text)] focus:outline-none focus:border-[var(--primary)] transition"
                 />

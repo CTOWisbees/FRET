@@ -70,6 +70,7 @@ export default function KraPage() {
   };
 
   // Preload cached user
+  const [tokenIsHr, setTokenIsHr] = useState(false);
   useEffect(() => {
     try {
       const saved = localStorage.getItem('fret_user');
@@ -78,6 +79,8 @@ export default function KraPage() {
         setCurrentUser(u);
       }
     } catch (e) {}
+    // after mount, so the first client render matches the server's
+    setTokenIsHr(Boolean(localStorage.getItem('fret_token')?.startsWith('hr:')));
 
     // Check URL parameters for tab
     if (typeof window !== 'undefined') {
@@ -126,7 +129,7 @@ export default function KraPage() {
     currentUser?.role === 'hr' || 
     currentUser?.is_manager || 
     currentUser?.is_superadmin ||
-    (typeof window !== 'undefined' && localStorage.getItem('fret_token')?.startsWith('hr:'))
+    tokenIsHr
   );
 
   const openAddModal = (empId?: number) => {

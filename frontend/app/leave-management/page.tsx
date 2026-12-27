@@ -22,6 +22,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { api, getApiUrl } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 
 export default function LeaveManagementPage() {
   const [leaveRequests, setLeaveRequests] = useState<any[]>([]);
@@ -43,8 +44,13 @@ export default function LeaveManagementPage() {
     managed_department: ''
   });
 
+  // Read after mount: reading storage while rendering makes the first client render differ from
+  // the server's, and React then rebuilds the page and drops dark mode.
+  const [tokenIsHr, setTokenIsHr] = useState(false);
+
   // 1. Instantly hydrate cached leaves and user for 0ms initial render
   useEffect(() => {
+    setTokenIsHr(Boolean(localStorage.getItem('fret_token')?.startsWith('hr:')));
     try {
       const cached = localStorage.getItem('fret_leaves_cache');
       if (cached) {
@@ -65,9 +71,10 @@ export default function LeaveManagementPage() {
     }
   }, []);
 
-  const fetchLeaves = async () => {
+  // quiet: keep the list on screen while reloading it in the background
+  const fetchLeaves = async (quiet?: unknown) => {
     try {
-      setLoading(true);
+      if (quiet !== true) setLoading(true);
       const res = await api.get('/api/leave-management');
       if (res.data) {
         setLeaveRequests(res.data.leaves || []);
@@ -90,6 +97,7 @@ export default function LeaveManagementPage() {
   useEffect(() => {
     fetchLeaves();
   }, []);
+  useRefreshOnReturn(() => fetchLeaves(true));
 
   const handleApprove = async (id: number, employeeName: string) => {
     if (!confirm(`Are you sure you want to approve leave for ${employeeName}? An official approval letter PDF will be generated and emailed to the employee.`)) {
@@ -162,7 +170,7 @@ export default function LeaveManagementPage() {
 
   const isSuperAdmin = Boolean(serverMeta.is_superadmin || currentUser?.is_superadmin);
   const isManager = Boolean(serverMeta.is_manager || currentUser?.is_manager);
-  const isHr = Boolean(serverMeta.is_hr || currentUser?.role === 'hr' || (typeof window !== 'undefined' && localStorage.getItem('fret_token')?.startsWith('hr:')));
+  const isHr = Boolean(serverMeta.is_hr || currentUser?.role === 'hr' || tokenIsHr);
 
   const departments = Array.from(new Set(leaveRequests.map(l => l.department).filter(Boolean))) as string[];
 
@@ -402,7 +410,7 @@ export default function LeaveManagementPage() {
             </div>
 
             <div className="table-wrapper overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse [&_td]:!whitespace-normal [&_th]:!whitespace-normal [&_td]:!px-3 [&_th]:!px-3">
                 <thead>
                   <tr className="bg-[var(--bg)] border-b border-[var(--border)] text-[11px] font-bold uppercase tracking-wider text-[var(--text3)]">
                     <th className="py-3.5 px-4">EMPLOYEE</th>

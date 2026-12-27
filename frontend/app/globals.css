@@ -53,6 +53,7 @@
 }
 
 [data-theme="dark"] {
+    color-scheme: dark;
     --bg-left: #000000;
     --bg-right: #09090B;
     --text-main: #FAFAFA;
@@ -89,6 +90,7 @@
     --text2: #D4D4D8;
     --text3: #A1A1AA;
     --sidebar: #000000;
+    --sidebar-text: #D4D4D8;
     --sidebar-hover: #141418;
     --sidebar-active: #0E9F6E;
     --card-border: #27272A;

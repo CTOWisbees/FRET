@@ -5,6 +5,7 @@ import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
 import { Filter, Download, Database, CheckCircle2, Clock, Search, RefreshCw } from 'lucide-react';
 import { api, getApiUrl } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 import AutoCheckoutTag from '@/components/AutoCheckoutTag';
 
 export default function AttendanceManagementPage() {
@@ -65,6 +66,7 @@ export default function AttendanceManagementPage() {
   useEffect(() => {
     fetchAttendance();
   }, []);
+  useRefreshOnReturn(fetchAttendance);
 
   const handleFilter = (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,7 +229,7 @@ export default function AttendanceManagementPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search employee or intern..."
-                  className="form-control pl-9 text-xs"
+                  className="form-control !pl-9 text-xs"
                 />
               </div>
             </div>

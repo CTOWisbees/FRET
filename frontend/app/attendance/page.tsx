@@ -3,9 +3,11 @@
 import React, { useState, useEffect } from 'react';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
+import StaleDataWarning from '@/components/StaleDataWarning';
 import { Calendar, Clock, CheckCircle, CalendarCheck, XCircle, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn';
 import AutoCheckoutTag from '@/components/AutoCheckoutTag';
 
 export default function AttendancePage() {
@@ -13,6 +15,7 @@ export default function AttendancePage() {
   const [cachedUser, setCachedUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // 1. Instantly hydrate cached attendance & user for 0ms initial render
   useEffect(() => {
@@ -29,26 +32,30 @@ export default function AttendancePage() {
   }, []);
 
   // 2. Fetch fresh attendance logs in background
-  useEffect(() => {
-    const fetchAttendance = async () => {
-      try {
-        const res = await api.get('/attendance');
-        if (res.data) {
-          setData(res.data);
-          localStorage.setItem('fret_attendance_cache', JSON.stringify(res.data));
-          if (res.data.employee) {
-            localStorage.setItem('fret_user', JSON.stringify(res.data.employee));
-            setCachedUser(res.data.employee);
-          }
+  const fetchAttendance = async () => {
+    try {
+      const res = await api.get('/attendance');
+      if (res.data) {
+        setData(res.data);
+        setLoadFailed(false);
+        localStorage.setItem('fret_attendance_cache', JSON.stringify(res.data));
+        if (res.data.employee) {
+          localStorage.setItem('fret_user', JSON.stringify(res.data.employee));
+          setCachedUser(res.data.employee);
         }
-      } catch (err) {
-        console.error('Error fetching attendance logs:', err);
-      } finally {
-        setLoading(false);
       }
-    };
+    } catch (err) {
+      console.error('Error fetching attendance logs:', err);
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchAttendance();
   }, []);
+  useRefreshOnReturn(fetchAttendance);
 
   const employee = data?.employee || cachedUser || {};
   const records = data?.records || [];
@@ -68,6 +75,7 @@ export default function AttendancePage() {
         />
 
         <main className="p-4 sm:p-8 flex-1 overflow-y-auto space-y-6 max-w-7xl mx-auto w-full">
+          {loadFailed && <StaleDataWarning onRetry={fetchAttendance} />}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center space-x-2 mb-1">
