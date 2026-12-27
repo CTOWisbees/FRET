@@ -721,13 +721,23 @@ def end_of_day(day):
     return timezone.make_aware(datetime.combine(day, datetime.max.time().replace(microsecond=0)))
 
 
+def _as_aware_utc(dt):
+    if dt is None:
+        return None
+    if timezone.is_naive(dt):
+        from datetime import timezone as dt_timezone
+        return timezone.make_aware(dt, dt_timezone.utc)
+    return dt
+
+
 def is_shift_active(record, now=None):
     """Checked in and not yet finished: no checkout, or an assumed one still in the future."""
     if not record or not record.check_in:
         return False
     if not record.check_out:
         return True
-    return bool(record.auto_checked_out) and record.check_out > (now or timezone.now())
+    ref_now = _as_aware_utc(now or timezone.now())
+    return bool(record.auto_checked_out) and _as_aware_utc(record.check_out) > ref_now
 
 
 def effective_check_out(record, now=None):

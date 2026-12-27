@@ -808,6 +808,15 @@ class ProductionFixesTests(TestCase):
         self.assertTrue(png.startswith(b'\x89PNG'))
         self.assertGreater(len(png), 10000)
 
+    def test_is_shift_active_handles_naive_checkout_datetime(self):
+        from hrms.models import Attendance
+        from hrms.utils import is_shift_active
+        from django.utils import timezone
+        emp = Employee.objects.create(name='Shift User', email='shift@example.com', status='Active')
+        naive_future = datetime.datetime(2099, 1, 1, 18, 29, 59)
+        att = Attendance(employee=emp, date=datetime.date(2099, 1, 1), check_in=timezone.now(), check_out=naive_future, auto_checked_out=True)
+        self.assertTrue(is_shift_active(att))
+
 class EmployeeDeletionApprovalTests(TestCase):
     def setUp(self):
         cache.clear()
