@@ -270,7 +270,7 @@ export default function IdCardPage() {
 
           {/* Profile Photo Overlapping Header with Custom Orange Border */}
           <div className="-mt-8 z-10 flex justify-center">
-            {employee?.avatar_url || employee?.has_photo ? (
+            {employee?.has_photo || employee?.avatar_url?.startsWith('data:') ? (
               <img 
                 src={getApiUrl(employee.avatar_url || `/employee/${employee.id}/avatar`)}
                 alt={employee?.name}

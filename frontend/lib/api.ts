@@ -57,7 +57,7 @@ api.interceptors.request.use((config) => {
 });
 
 export const getApiUrl = (path: string) => {
-  if (path.startsWith('http')) return path;
+  if (path.startsWith('http') || path.startsWith('data:')) return path;
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const base = getBaseUrl();
   return `${base}${cleanPath}`;

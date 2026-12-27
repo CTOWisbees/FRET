@@ -518,9 +518,9 @@ export default function ProfilePage() {
                 {/* Avatar Display with Change Photo Button */}
                 <div className="flex flex-col items-center gap-3">
                   <div className="relative">
-                    {employee?.avatar_url || employee?.has_photo ? (
+                    {employee?.has_photo || employee?.avatar_url?.startsWith('data:') ? (
                       <img 
-                        src={employee?.avatar_url || `/employee/${employee?.id}/avatar`}
+                        src={getApiUrl(employee?.avatar_url || `/employee/${employee?.id}/avatar`)}
                         alt={employee?.name || 'Profile'} 
                         className="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border-4 border-[var(--surface)] shadow-md"
                       />
@@ -1434,7 +1434,7 @@ export default function ProfilePage() {
 
                       {/* Profile Photo Overlapping Header with Custom Orange Border */}
                       <div className="-mt-8 z-10 flex justify-center">
-                        {employee?.avatar_url || employee?.has_photo ? (
+                        {employee?.has_photo || employee?.avatar_url?.startsWith('data:') ? (
                           <img 
                             src={employee?.avatar_url?.startsWith('data:') ? employee.avatar_url : getApiUrl(employee.avatar_url || `/employee/${employee.id}/avatar`)}
                             alt=""
