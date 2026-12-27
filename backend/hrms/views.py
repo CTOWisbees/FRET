@@ -4051,6 +4051,22 @@ def apply_leave(request):
             messages.error(request, "Invalid date format")
             return redirect('apply_leave')
 
+        problem = None
+        if to_d < from_d:
+            problem = 'The end date cannot be before the start date.'
+        else:
+            clash = LeaveRequest.objects.filter(
+                employee_id=employee.id, from_date__lte=to_d, to_date__gte=from_d
+            ).exclude(status='Rejected').first()
+            if clash:
+                problem = (f"You already have a {(clash.status or 'Pending').lower()} leave request from "
+                           f"{clash.from_date:%d %b %Y} to {clash.to_date:%d %b %Y}.")
+        if problem:
+            if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+                return JsonResponse({'success': False, 'message': problem}, status=400)
+            messages.error(request, problem)
+            return redirect('apply_leave')
+
         lr = LeaveRequest.objects.create(
             employee_id=employee.id,
             leave_type=leave_type,

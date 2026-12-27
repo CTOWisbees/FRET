@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from hrms.announcements import recipient_emails, send_announcement_emails, visible_to
 from hrms.newsletter_views import Throttled
-from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest
+from hrms.models import Announcement, HR, Attendance, Employee, EmployeeAccount, EmployeeDeletionRequest, LeaveRequest
 
 
 class CheckinCheckoutTests(TestCase):
@@ -965,3 +965,28 @@ class AnnouncementEmailTests(TestCase):
             send_announcement_emails(ann.id)
         ann.refresh_from_db()
         self.assertEqual((ann.email_total, ann.email_failed), (3, 3))
+
+
+class LeaveInputAndDateTests(TestCase):
+    """What an employee can submit, and the date they are shown for it."""
+
+    def setUp(self):
+        self.emp = Employee.objects.create(name='Leave Taker', email='leave@example.com')
+        account = EmployeeAccount.objects.create(employee=self.emp, email=self.emp.email, must_change_password=False)
+        self.auth = {'HTTP_X_USER_AUTH': f'emp:{account.id}', 'HTTP_ACCEPT': 'application/json'}
+
+    def apply(self, start, end):
+        return self.client.post(
+            '/apply-leave', json.dumps({'from_date': start, 'to_date': end, 'reason': 'r'}),
+            content_type='application/json', **self.auth,
+        )
+
+    def test_end_before_start_is_refused(self):
+        self.assertEqual(self.apply('2026-12-30', '2026-12-28').status_code, 400)
+        self.assertEqual(LeaveRequest.objects.count(), 0)
+
+    def test_overlapping_dates_are_refused_unless_the_earlier_one_was_rejected(self):
+        self.assertEqual(self.apply('2026-12-28', '2026-12-29').status_code, 200)
+        self.assertEqual(self.apply('2026-12-29', '2026-12-31').status_code, 400)
+        LeaveRequest.objects.update(status='Rejected')
+        self.assertEqual(self.apply('2026-12-28', '2026-12-29').status_code, 200)

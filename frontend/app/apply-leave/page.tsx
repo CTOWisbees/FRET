@@ -170,6 +170,7 @@ export default function ApplyLeavePage() {
                   type="date"
                   required
                   value={toDate}
+                  min={fromDate || undefined}
                   onChange={(e) => setToDate(e.target.value)}
                   className="w-full px-4 py-3 bg-[var(--input-bg)] border border-[var(--border)] rounded-xl text-sm font-medium text-[var(--text)] focus:outline-none focus:border-[var(--primary)] transition"
                 />
