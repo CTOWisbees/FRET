@@ -999,3 +999,11 @@ class LeaveInputAndDateTests(TestCase):
         )
         history = self.client.get('/apply-leave?format=json', **self.auth).json()['leave_history']
         self.assertEqual(history[0]['applied_on'], '22 Dec 2026')
+
+
+class SettingsWithoutLetterheadTests(TestCase):
+    def test_settings_data_loads_before_any_letterhead_is_uploaded(self):
+        hr = HR(name='H', email='h@example.com'); hr.set_password('x'); hr.save()
+        with mock.patch('os.path.exists', return_value=False):
+            res = self.client.get('/settings', HTTP_ACCEPT='application/json', HTTP_X_USER_AUTH=f'hr:{hr.id}')
+        self.assertEqual(res.status_code, 200)

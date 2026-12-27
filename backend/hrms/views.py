@@ -359,6 +359,7 @@ def change_password_view(request):
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from urllib.parse import urlencode, urlparse
 from django.conf import settings
+from django.conf import settings as django_settings
 from django.core.cache import cache
 from django.core.mail import send_mail
 
