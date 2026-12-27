@@ -410,7 +410,7 @@ export default function LeaveManagementPage() {
             </div>
 
             <div className="table-wrapper overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse [&_td]:!whitespace-normal [&_th]:!whitespace-normal [&_td]:!px-3 [&_th]:!px-3">
                 <thead>
                   <tr className="bg-[var(--bg)] border-b border-[var(--border)] text-[11px] font-bold uppercase tracking-wider text-[var(--text3)]">
                     <th className="py-3.5 px-4">EMPLOYEE</th>
