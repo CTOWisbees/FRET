@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, UserCheck, Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff, Sun, Moon } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, clearSavedSession } from '@/lib/api';
 
 export default function LoginPage() {
   const [loginType, setLoginType] = useState<'hr' | 'employee'>('hr');
@@ -48,6 +48,7 @@ export default function LoginPage() {
         }
       });
 
+      clearSavedSession(); // never show the previous person's saved screens
       if (res.data?.token) {
         localStorage.setItem('fret_token', res.data.token);
       }

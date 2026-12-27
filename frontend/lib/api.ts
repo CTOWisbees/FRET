@@ -62,3 +62,10 @@ export const getApiUrl = (path: string) => {
   const base = getBaseUrl();
   return `${base}${cleanPath}`;
 };
+
+// Sign-in details and the saved copies of screens (dashboard, attendance) that pages show while loading.
+export const clearSavedSession = () => {
+  Object.keys(localStorage)
+    .filter((key) => key.startsWith('fret_'))
+    .forEach((key) => localStorage.removeItem(key));
+};

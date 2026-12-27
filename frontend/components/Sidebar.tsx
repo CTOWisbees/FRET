@@ -9,7 +9,10 @@ import {
   Target, ShieldCheck, Crown, CheckSquare
 } from 'lucide-react';
 
-import { api } from '@/lib/api';
+import { api, clearSavedSession } from '@/lib/api';
+
+// Pages only HR can use. The server already refuses their data to employees.
+const HR_ONLY_PAGES = ['dashboard', 'employees', 'attendance-management', 'settings', 'offer-letter'];
 
 export default function Sidebar({ 
   user, 
@@ -34,6 +37,13 @@ export default function Sidebar({
       setFilterParam(sp.get('filter'));
     }
   }, [pathname]);
+
+  React.useEffect(() => {
+    const employeeSignedIn = localStorage.getItem('fret_token')?.startsWith('emp:');
+    if (employeeSignedIn && HR_ONLY_PAGES.includes(pathname.split('/')[1])) {
+      router.replace('/employee-dashboard');
+    }
+  }, [pathname, router]);
 
   React.useEffect(() => {
     let baseUser: any = {};
@@ -126,8 +136,7 @@ export default function Sidebar({
       console.error(e);
     }
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('fret_token');
-      localStorage.removeItem('fret_user');
+      clearSavedSession();
     }
     window.location.replace('/login');
   };
