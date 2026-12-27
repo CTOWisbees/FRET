@@ -735,9 +735,10 @@ select.form-control { cursor: pointer; }
 .btn-icon:hover { background: var(--surface2); color: var(--text); }
 
 /* ── SIDEBAR LOGO ── */
-.sidebar-company-logo {
-  filter: none;
-}
+.logo-light { display: block; }
+.logo-dark { display: none; }
+[data-theme="dark"] .logo-light { display: none; }
+[data-theme="dark"] .logo-dark { display: block; }
 
 /* ── HIDE SCROLLBARS GLOBALLY WHILE RETAINING SCROLL ── */
 ::-webkit-scrollbar {

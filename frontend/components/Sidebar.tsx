@@ -155,19 +155,16 @@ export default function Sidebar({
         <div>
           {/* Sidebar Header with Logo & Close Button for Mobile */}
           <div className="p-6 border-b border-[var(--border)] flex items-center justify-between">
-            <div className="flex items-center select-none" aria-label="WisBees">
-              <svg viewBox="0 0 68 48" className="w-12 h-9 shrink-0 -mr-0.5" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M5 10L18 39L28 21" stroke="#F97316" strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M24 26L30 16" stroke="#F97316" strokeWidth="4.2" strokeLinecap="round" />
-                <polygon points="33,12 24,16 30,22" fill="#F97316" />
-                <path d="M27 25L36 39L57 10" stroke="#16A34A" strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" />
-                <polygon points="62,5 51,9 58,16" fill="#16A34A" />
-              </svg>
-              <span className="text-[1.95rem] leading-none tracking-tight font-serif">
-                <span className="text-[#16A34A]">is</span>
-                <span className="text-[var(--text)]">Bees</span>
-              </span>
-            </div>
+            <img 
+              src="/logo.png" 
+              alt="WisBees Logo" 
+              className="w-[180px] h-auto object-contain logo-light" 
+            />
+            <img 
+              src="/logo-dark.png" 
+              alt="WisBees Logo" 
+              className="w-[180px] h-auto object-contain logo-dark" 
+            />
             {setMobileOpen && (
               <button 
                 onClick={closeMobile}
